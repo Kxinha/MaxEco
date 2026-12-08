@@ -20,7 +20,7 @@ set -euo pipefail
 TOP="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION=$(sed -n 's/^#define MAXECO_VERSION "\(.*\)"$/\1/p' "$TOP/src/maxeco.c")
 REL=1
-URL="https://github.com/gabrielmf1998/MaxEco"
+URL="https://github.com/Kxinha/MaxEco"
 PACKAGER="gabrielmf1998 <110578985+gabrielmf1998@users.noreply.github.com>"
 SUMMARY="Tray slider with three power levels (Normal, Eco, MaxEco) for the CPU, GPUs and fans"
 DIST="$TOP/dist"

@@ -7,7 +7,7 @@
 Install in one line, on Arch, Debian, Ubuntu, Fedora, openSUSE and their derivatives:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/gabrielmf1998/MaxEco/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Kxinha/MaxEco/main/install.sh | bash
 ```
 
 The tray menu:
@@ -83,7 +83,7 @@ Linux on x86_64 with systemd and polkit 0.106 or newer (the version that reads J
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/gabrielmf1998/MaxEco/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Kxinha/MaxEco/main/install.sh | bash
 ```
 
 The installer takes the package for your distro from the latest release, installs it only if its sha256 matches the release's `SHA256SUMS`, and uses the distro's own package manager (pacman, apt, dnf, zypper or rpm-ostree). It asks for the password once, with sudo in a terminal or the desktop's password dialog otherwise, and then starts the tray icon. Running it again updates MaxEco and keeps the level that was on.
@@ -92,12 +92,12 @@ Options go on the bash side of the pipe, for example `curl -fsSL .../install.sh 
 
 | Option | What it does |
 |---|---|
-| `MAXECO_MIRROR=gitlab` | downloads from the [GitLab mirror](https://gitlab.com/gabriel17166/MaxEco) instead of GitHub |
+| `MAXECO_MIRROR=gitlab` | downloads from the [GitLab mirror](https://gitlab.com/kxinha/MaxEco) instead of GitHub |
 | `MAXECO_VERSION=1.2.0` | installs that release instead of the latest one |
 | `MAXECO_FORMAT=deb` | forces the package type (`arch`, `deb` or `rpm`) |
 | `MAXECO_NO_START=1` | does not start the tray icon at the end |
 
-Or download the package yourself from [Releases](https://github.com/gabrielmf1998/MaxEco/releases/latest):
+Or download the package yourself from [Releases](https://github.com/Kxinha/MaxEco/releases/latest):
 
 | Distro | File | Install | Remove |
 |---|---|---|---|

@@ -7,7 +7,7 @@ Version:        1.2.1
 Release:        1
 Summary:        Tray slider with three power levels (Normal, Eco, MaxEco) for the CPU, GPUs and fans
 License:        MIT
-URL:            https://github.com/gabrielmf1998/MaxEco
+URL:            https://github.com/Kxinha/MaxEco
 Source0:        %{name}-%{version}.tar.gz
 ExclusiveArch:  x86_64
 BuildRequires:  gcc

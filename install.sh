@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# MaxEco installer, https://github.com/gabrielmf1998/MaxEco
+# MaxEco installer, https://github.com/Kxinha/MaxEco
 #
-#   curl -fsSL https://raw.githubusercontent.com/gabrielmf1998/MaxEco/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/Kxinha/MaxEco/main/install.sh | bash
 #
 # Options go on the bash side of the pipe, for example
 #   curl -fsSL .../install.sh | MAXECO_MIRROR=gitlab bash
@@ -21,8 +21,8 @@
 # keeps the level that was on.
 set -euo pipefail
 
-GITHUB="https://github.com/gabrielmf1998/MaxEco"
-GITLAB="https://gitlab.com/gabriel17166/MaxEco"
+GITHUB="https://github.com/Kxinha/MaxEco"
+GITLAB="https://gitlab.com/kxinha/MaxEco"
 
 msg()  { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
