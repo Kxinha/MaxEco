@@ -41,6 +41,7 @@ build/maxeco-helper: src/maxeco-helper.c
 install: all
 	install -Dm755 build/maxeco $(DESTDIR)$(BINDIR)/maxeco
 	install -Dm755 build/maxeco-helper $(DESTDIR)$(LIBDIR)/maxeco/maxeco-helper
+	install -Dm755 data/update.sh $(DESTDIR)$(LIBDIR)/maxeco/update.sh
 	install -Dm644 data/maxeco.service $(DESTDIR)$(UNITDIR)/maxeco.service
 	install -Dm644 data/maxeco-level@.service $(DESTDIR)$(UNITDIR)/maxeco-level@.service
 	install -Dm644 data/maxeco-resume.service $(DESTDIR)$(UNITDIR)/maxeco-resume.service

@@ -17,6 +17,7 @@ O menu da bandeja:
 | **Normal**, **Eco**, **MaxEco** | O nível, sempre um dos três fica marcado. A rodinha do mouse em cima do ícone também troca, pra baixo vai em direção ao MaxEco e pra cima em direção ao Normal |
 | **60 Hz Screens in MaxEco** | Desmarcada por padrão. Marcada, todo monitor acima de 60 Hz vai pra 60 Hz enquanto o MaxEco estiver ligado. Trocar a taxa deixa a tela preta por um ou dois segundos, por isso é opcional |
 | **Start With System** | Abre o ícone junto com o login. O nível que estava ligado quando você saiu ou desligou o PC volta sozinho |
+| **Check for Updates** | Baixa a versão nova, confere o SHA256, instala e reabre o ícone no mesmo nível. **Check for Updates Every Day** faz a procura sozinho |
 | **Quit** | Sempre volta pro Normal primeiro e depois fecha o programa |
 
 O ícone acende conforme o nível. Apagado (só o contorno cinza) no Normal, aceso até a metade no Eco e todo aceso, com brilho, no MaxEco. Ele nunca pisca nem tem animação.

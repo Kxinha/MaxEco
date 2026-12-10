@@ -115,6 +115,7 @@ license = MIT
 depend = glibc
 depend = systemd
 depend = polkit
+depend = curl
 optdepend = nvidia-utils: limits for NVIDIA graphics cards
 optdepend = libkscreen: optional 60 Hz screens in MaxEco on KDE Plasma (kscreen-doctor)
 makedepend = gcc
@@ -146,7 +147,7 @@ Version: $VERSION-$REL
 Section: utils
 Priority: optional
 Architecture: amd64
-Depends: libc6 (>= $GLIBC_MIN), systemd, polkitd | policykit-1
+Depends: libc6 (>= $GLIBC_MIN), systemd, polkitd | policykit-1, curl
 Maintainer: $PACKAGER
 Installed-Size: $size
 Homepage: $URL

@@ -3,7 +3,7 @@
 %global debug_package %{nil}
 
 Name:           maxeco
-Version:        1.2.1
+Version:        1.3.0
 Release:        1
 Summary:        Tray slider with three power levels (Normal, Eco, MaxEco) for the CPU, GPUs and fans
 License:        MIT
@@ -15,6 +15,7 @@ BuildRequires:  make
 Requires:       glibc >= 2.34
 Requires:       systemd
 Requires:       polkit
+Requires:       curl
 
 %description
 A three step slider in the system tray. Normal runs everything as usual, Eco
@@ -60,6 +61,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/bin/maxeco
 %dir /usr/lib/maxeco
 /usr/lib/maxeco/maxeco-helper
+/usr/lib/maxeco/update.sh
 /usr/lib/systemd/system/maxeco.service
 /usr/lib/systemd/system/maxeco-level@.service
 /usr/lib/systemd/system/maxeco-resume.service
@@ -75,6 +77,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/share/icons/hicolor/scalable/apps/maxeco-tray-max.svg
 
 %changelog
+* Thu Dec 10 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.3.0-1
+- Check for Updates in the menu downloads, checks and installs the new release
+
 * Tue Nov 24 2026 gabrielmf1998 <110578985+gabrielmf1998@users.noreply.github.com> - 1.2.1-1
 - new tray icons that light up per level (grey outline, half lit, fully lit with a glow)
 - the panel is told to redraw the icon only when the level really changed

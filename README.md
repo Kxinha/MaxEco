@@ -17,6 +17,7 @@ The tray menu:
 | **Normal**, **Eco**, **MaxEco** | The level, one of the three is always marked. The mouse wheel over the icon moves between them too, down toward MaxEco and up toward Normal |
 | **60 Hz Screens in MaxEco** | Off by default. When checked, every screen faster than 60 Hz goes to 60 Hz while MaxEco is on. Changing the refresh rate makes the screens go black for a second or two, which is why it is optional |
 | **Start With System** | Starts the tray icon at login. The level that was on when you logged out or shut down is applied again |
+| **Check for Updates** | Downloads the new release, checks its SHA256, installs it and restarts the icon, which keeps the level that is on. **Check for Updates Every Day** does the looking on its own |
 | **Quit** | Always goes back to Normal first, then closes the program |
 
 The icon lights up with the level: switched off (a grey outline) in Normal, lit up to the middle in Eco, fully lit with a glow in MaxEco. It never blinks or animates.
@@ -86,7 +87,7 @@ Linux on x86_64 with systemd and polkit 0.106 or newer (the version that reads J
 curl -fsSL https://raw.githubusercontent.com/Kxinha/MaxEco/main/install.sh | bash
 ```
 
-The installer takes the package for your distro from the latest release, installs it only if its sha256 matches the release's `SHA256SUMS`, and uses the distro's own package manager (pacman, apt, dnf, zypper or rpm-ostree). It asks for the password once, with sudo in a terminal or the desktop's password dialog otherwise, and then starts the tray icon. Running it again updates MaxEco and keeps the level that was on.
+The installer takes the package for your distro from the latest release, installs it only if its sha256 matches the release's `SHA256SUMS`, and uses the distro's own package manager (pacman, apt, dnf, zypper or rpm-ostree). It asks for the password once, with sudo in a terminal or the desktop's password dialog otherwise, and then starts the tray icon. To update, use **Check for Updates** in the tray menu (or run the command again).
 
 Options go on the bash side of the pipe, for example `curl -fsSL .../install.sh | MAXECO_MIRROR=gitlab bash`:
 

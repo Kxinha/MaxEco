@@ -10,21 +10,25 @@
  * on KDE Plasma every screen faster than 60 Hz then goes to 60 Hz while
  * MaxEco is on (through kscreen-doctor).
  *
+ * Check for Updates runs update.sh, which downloads, checks and installs the
+ * new release; once a day the same script looks on its own.
+ *
  * The program sleeps in ppoll() and only wakes up when the tray host talks to
- * it, so it costs no CPU while idle.
+ * it (and once a day for the update check), so it costs no CPU while idle.
  */
 #include "rt.h"
 #include "dbus.h"
 
-#define MAXECO_VERSION "1.2.1"
+#define MAXECO_VERSION "1.3.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define STATE_FILE_DEFAULT "/run/maxeco/state"
 #define LEVEL_FILE_DEFAULT "/run/maxeco/level"
 #define WATCHER "org.kde.StatusNotifierWatcher"
+#define UPDATE_DEFAULT "/usr/lib/maxeco/update.sh"
 #define KSCREEN_DEFAULT "/usr/bin/kscreen-doctor"
 
-enum { ID_ROOT, ID_NORMAL, ID_ECO, ID_MAX, ID_SEP1, ID_HZ, ID_AUTO, ID_SEP2, ID_QUIT, ID_LAST = ID_QUIT };
+enum { ID_ROOT, ID_NORMAL, ID_ECO, ID_MAX, ID_SEP1, ID_HZ, ID_AUTO, ID_DAILY, ID_SEP2, ID_UPDATE, ID_QUIT, ID_LAST = ID_QUIT };
 enum { LV_NORMAL, LV_ECO, LV_MAX };
 static const char *const level_label[] = {"Normal", "Eco", "MaxEco"};
 static const char *const level_word[] = {"normal", "eco", "max"};
@@ -34,13 +38,16 @@ static unsigned char rep_buf[8192], sig_buf[1024];
 static char sni_name[64];
 static int level, want, busy, want_quit, autostart_on, hz60, scroll_acc;
 static int child_pid, child_target;
+static int update_pid, restart_wanted, daily;
+static long next_check;
 static unsigned menu_rev = 1;
 static const char *STATE_FILE = STATE_FILE_DEFAULT, *LEVEL_FILE = LEVEL_FILE_DEFAULT;
 static const char *systemctl_path = "/usr/bin/systemctl";
 static const char *kscreen_path = KSCREEN_DEFAULT;
+static const char *update_path = UPDATE_DEFAULT;
 static int debug;
 static char p_state[512], p_auto[512], p_cfg_maxeco[512], p_cfg_auto[512], self_exe[512];
-static char p_display[512], p_auto_display[512], p_hz[512];
+static char p_display[512], p_auto_display[512], p_hz[512], p_nodaily[512];
 
 /* -------------------------------------------------------- small helpers */
 static void path_join(char *out, rt_size cap, const char *a, const char *b)
@@ -132,6 +139,17 @@ static void save_hz(int on)
         write_file(p_hz, "on\n");
     } else {
         rt_unlink(p_hz);
+    }
+}
+
+static void save_daily(int on)
+{
+    if (!*p_nodaily) return;
+    if (on) {
+        rt_unlink(p_nodaily);
+    } else {
+        mkdir_p(p_cfg_maxeco);
+        write_file(p_nodaily, "off\n");
     }
 }
 
@@ -629,11 +647,50 @@ static void child_done(int ok)
     refresh_ui();
 }
 
+/* ------------------------------------------------------------- update */
+/* update.sh asks, downloads, checks and installs; it ends with 10 when the
+ * tray icon has to start again as the new version */
+static void run_update(int quiet)
+{
+    char *argv[5];
+    int n = 0;
+    if (update_pid > 0 || !rt_exists(update_path)) return;
+    argv[n++] = (char *)update_path;
+    if (quiet) argv[n++] = "--auto";
+    argv[n++] = MAXECO_VERSION;
+    argv[n++] = self_exe;
+    argv[n] = 0;
+    int pid = rt_fork();
+    if (pid == 0) {
+        unsigned long none = 0;
+        rt_sigmask(RT_SIG_SETMASK, &none);
+        rt_execve(argv[0], argv, rt_envp);
+        rt_exit(127);
+    }
+    if (pid > 0) update_pid = pid;
+}
+
+/* becomes the new program: same process, the level stays on */
+static void restart(void)
+{
+    char *argv[] = {self_exe, 0};
+    struct rt_timespec wait = {0, 300000000L}; /* the bus forgets our name */
+    rt_close(sess.fd);
+    rt_poll(0, 0, &wait);
+    rt_execve(self_exe, argv, rt_envp);
+    rt_exit(1);
+}
+
 static void reap_children(void)
 {
     int st, pid;
     while ((pid = rt_wait(-1, &st, RT_WNOHANG)) > 0)
-        if (pid == child_pid) child_done((st & 0x7f) == 0 && ((st >> 8) & 0xff) == 0);
+        if (pid == child_pid) {
+            child_done((st & 0x7f) == 0 && ((st >> 8) & 0xff) == 0);
+        } else if (pid == update_pid) {
+            update_pid = 0;
+            if ((st & 0x7f) == 0 && ((st >> 8) & 0xff) == 10) restart_wanted = 1;
+        }
 }
 
 /* one wheel notch (120) is one step: down goes toward MaxEco, up toward Normal */
@@ -666,6 +723,13 @@ static void on_click(int id)
         set_autostart(!autostart_on);
         refresh_ui();
         break;
+    case ID_DAILY:
+        daily = !daily;
+        save_daily(daily);
+        next_check = rt_now() + 60;
+        refresh_ui();
+        break;
+    case ID_UPDATE: run_update(0); break;
     case ID_QUIT:
         want_quit = 1;
         save_level(LV_NORMAL);
@@ -726,6 +790,14 @@ static int item_props(struct db_w *w, int id, const char *key)
         p[n++] = (typeof(p[0])){"label", 's', "Start With System", 0};
         p[n++] = (typeof(p[0])){"toggle-type", 's', "checkmark", 0};
         p[n++] = (typeof(p[0])){"toggle-state", 'i', 0, autostart_on};
+        break;
+    case ID_DAILY:
+        p[n++] = (typeof(p[0])){"label", 's', "Check for Updates Every Day", 0};
+        p[n++] = (typeof(p[0])){"toggle-type", 's', "checkmark", 0};
+        p[n++] = (typeof(p[0])){"toggle-state", 'i', 0, daily};
+        break;
+    case ID_UPDATE:
+        p[n++] = (typeof(p[0])){"label", 's', "Check for Updates", 0};
         break;
     case ID_QUIT:
         p[n++] = (typeof(p[0])){"label", 's', "Quit", 0};
@@ -1069,6 +1141,7 @@ static void init_paths(void)
         path_join(p_auto, sizeof p_auto, base, "/autostart/maxeco.desktop");
         path_join(p_display, sizeof p_display, base, "/maxeco/display");
         path_join(p_hz, sizeof p_hz, base, "/maxeco/screens-60hz");
+        path_join(p_nodaily, sizeof p_nodaily, base, "/maxeco/no-update-check");
         path_join(p_auto_display, sizeof p_auto_display, base, "/autostart/maxeco-restore-display.desktop");
     }
     rt_ssize n = rt_readlink("/proc/self/exe", self_exe, sizeof self_exe - 1);
@@ -1099,6 +1172,7 @@ int main(int argc, char **argv)
     if (rt_getenv("MAXECO_LEVEL")) LEVEL_FILE = rt_getenv("MAXECO_LEVEL");
     if (rt_getenv("MAXECO_SYSTEMCTL")) systemctl_path = rt_getenv("MAXECO_SYSTEMCTL");
     if (rt_getenv("MAXECO_KSCREEN")) kscreen_path = rt_getenv("MAXECO_KSCREEN");
+    if (rt_getenv("MAXECO_UPDATE")) update_path = rt_getenv("MAXECO_UPDATE");
     debug = rt_getenv("MAXECO_DEBUG") != 0;
     if (argc > 1) {
         const char *a = argv[1];
@@ -1115,7 +1189,7 @@ int main(int argc, char **argv)
         }
         static const char use[] = "usage: maxeco [--version | --restore-display]\n"
                                   "Tray switch for the power level. The menu has Normal, Eco, MaxEco,\n"
-                                  "60 Hz Screens in MaxEco, Start With System and Quit.\n";
+                                  "60 Hz Screens in MaxEco, Start With System, Check for Updates and Quit.\n";
         rt_write_all(rt_streq(a, "--help") ? 1 : 2, use, sizeof use - 1);
         return rt_streq(a, "--help") ? 0 : 2;
     }
@@ -1164,6 +1238,8 @@ int main(int argc, char **argv)
 
     autostart_on = autostart_enabled();
     hz60 = *p_hz && rt_exists(p_hz);
+    daily = *p_nodaily && !rt_exists(p_nodaily);
+    next_check = rt_now() + 60;
     level = want = actual_level();
     int saved = saved_level();
     if (level != LV_NORMAL) screens_for_level(); /* new login while a level stayed on */
@@ -1172,7 +1248,17 @@ int main(int argc, char **argv)
 
     for (;;) {
         struct rt_pollfd f[2] = {{sess.fd, RT_POLLIN, 0}, {sfd, RT_POLLIN, 0}};
-        int n = rt_poll(f, 2, 0);
+        struct rt_timespec idle = {0, 0};
+        if (daily) {
+            long left = next_check - rt_now();
+            if (left <= 0) {
+                run_update(1);
+                next_check += 24 * 3600 - left;
+                left = next_check - rt_now();
+            }
+            idle.tv_sec = left;
+        }
+        int n = rt_poll(f, 2, daily ? &idle : 0);
         if (n == -RT_EINTR) continue;
         if (n < 0) return 1;
         if (f[1].revents) {
@@ -1183,6 +1269,7 @@ int main(int argc, char **argv)
                     return 0; /* session ends: keep the saved level */
             }
         }
+        if (restart_wanted && !busy && !want_quit) restart();
         if (f[0].revents && db_read(&sess, on_session_msg) < 0) return 0;
     }
 }

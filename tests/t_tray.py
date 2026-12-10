@@ -137,9 +137,14 @@ bus.signal_subscribe(None, None, None, None, None, 0,
                          "org.kde.StatusNotifierItem", "com.canonical.dbusmenu") else None)
 
 # ------------------------------------------------------------ the tray
+UPD, ULOG = os.path.join(TMP, "update"), os.path.join(TMP, "update.log")
+with open(UPD, "w") as f:
+    f.write(f'#!/bin/sh\necho "$*" >> {ULOG}\n[ -e {TMP}/new ] || exit 0\nrm {TMP}/new; exit 10\n')
+os.chmod(UPD, 0o755)
 env = dict(os.environ)
 env.update(XDG_CONFIG_HOME=CFG, XDG_RUNTIME_DIR=TMP, MAXECO_STATE=STATE, MAXECO_LEVEL=LEVEL,
            MAXECO_SYSTEMCTL=os.path.join(HERE, "fake-systemctl"), FAKE_LOG=LOG,
+           MAXECO_UPDATE=UPD,
            MAXECO_KSCREEN=os.path.join(HERE, "fake-kscreen-doctor"), FAKE_KLOG=KLOG,
            FAKE_SCREENS=SCREENS, DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
 for k in ("HOME", "WAYLAND_DISPLAY", "DISPLAY"):
@@ -197,7 +202,7 @@ def states():
 
 
 
-NORMAL, ECO, MAX, HZ, AUTO, QUIT = 1, 2, 3, 5, 6, 8
+NORMAL, ECO, MAX, HZ, AUTO, DAILY, UPDATE, QUIT = 1, 2, 3, 5, 6, 7, 9, 10
 ICON = {NORMAL: "maxeco-tray-normal", ECO: "maxeco-tray-eco", MAX: "maxeco-tray-max"}
 
 
@@ -248,14 +253,16 @@ for p in ("/", "/StatusNotifierItem", "/MenuBar"):
 mprops = call("/MenuBar", "org.freedesktop.DBus.Properties", "GetAll", "(s)", ("com.canonical.dbusmenu",))[0]
 check("dbusmenu Version", mprops["Version"], 3)
 check("menu entries", labels(), ["Normal", "Eco", "MaxEco", "separator", "60 Hz Screens in MaxEco",
-                                 "Start With System", "separator", "Quit"])
+                                 "Start With System", "Check for Updates Every Day", "separator",
+                                 "Check for Updates", "Quit"])
 check("radio and checkmarks at start", states(), {"Normal": 1, "Eco": 0, "MaxEco": 0, "60 Hz Screens in MaxEco": 0,
-                                                 "Start With System": 0, "Quit": None})
+                                                 "Start With System": 0, "Check for Updates Every Day": 1,
+                                                 "Check for Updates": None, "Quit": None})
 check("radio group", [c[1].get("toggle-type") for c in layout()[2][:3]], ["radio"] * 3)
-gp = call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties", "(aias)", ([1, 8], []))[0]
-check("GetGroupProperties", [(i, p["label"]) for i, p in gp], [(1, "Normal"), (8, "Quit")])
+gp = call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties", "(aias)", ([1, 10], []))[0]
+check("GetGroupProperties", [(i, p["label"]) for i, p in gp], [(1, "Normal"), (10, "Quit")])
 check("GetGroupProperties all", len(call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties",
-                                         "(aias)", ([], []))[0]), 9)
+                                         "(aias)", ([], []))[0]), 11)
 check("GetProperty", call("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (6, "label"))[0],
       "Start With System")
 check("AboutToShow", call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))[0], False)
@@ -293,7 +300,7 @@ deep = GLib.Variant("v", GLib.Variant("i", 1))
 for _ in range(60):
     deep = GLib.Variant("v", deep)
 try:
-    call("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", (8, "hovered", deep, 0), timeout=1000)
+    call("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", (10, "hovered", deep, 0), timeout=1000)
 except GLib.Error:
     pass
 try:
@@ -439,6 +446,31 @@ check("Quit leaves the system as before", (os.path.exists(STATE), os.path.exists
 check("Quit puts the screens back", (screens(), os.path.exists(DISPLAY_FILE), os.path.exists(RESTORE_ENTRY)),
       (ORIGINAL, False, False))
 check("Quit saves normal", saved(), "normal\n")
+
+# ------------------------------------------------------------- update
+launch()
+spin(lambda: registered[-1] != name)
+name = item()
+version = subprocess.run([BIN, "--version"], capture_output=True, text=True).stdout.split()[1]
+NODAILY = os.path.join(CFG, "maxeco/no-update-check")
+click(DAILY)
+check("daily check off", spin(lambda: os.path.exists(NODAILY)) and states()["Check for Updates Every Day"], 0)
+click(DAILY)
+check("daily check on again", spin(lambda: not os.path.exists(NODAILY)) and states()["Check for Updates Every Day"], 1)
+click(UPDATE)
+check("update runs the script", spin(lambda: os.path.exists(ULOG)) and open(ULOG).read(), f"{version} {BIN}\n")
+click(MAX)
+settled(MAX)
+open(LOG, "w").close()
+open(os.path.join(TMP, "new"), "w").close()
+seen = len(registered)
+time.sleep(0.3)
+click(UPDATE)
+check("a new version: the tray starts again", spin(lambda: len(registered) > seen), True)
+check("same process, same item", (proc.poll(), item()), (None, name))
+check("the level stays on", (spin(lambda: prop("IconName") == ICON[MAX]), level_now(), syslog()), (True, "max", []))
+click(QUIT)
+check("and Quit still works", proc.wait(5), 0)
 
 launch()
 spin(lambda: registered[-1] != name)

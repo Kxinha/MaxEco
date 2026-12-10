@@ -171,6 +171,13 @@ static int rt_execve(const char *p, char *const *argv, char *const *envp) { retu
 static int rt_wait(int pid, int *status, int fl) { return (int)RT_SC4(__NR_wait4, pid, status, fl, 0); }
 static int rt_sigmask(int how, const unsigned long *set) { return (int)RT_SC4(__NR_rt_sigprocmask, how, set, 0, 8); }
 static int rt_signalfd(const unsigned long *set) { return (int)RT_SC4(__NR_signalfd4, -1, set, 8, RT_SFD_NONBLOCK | RT_SFD_CLOEXEC); }
+/* seconds since boot */
+static long rt_now(void)
+{
+    struct rt_timespec t = {0, 0};
+    RT_SC2(__NR_clock_gettime, 1, &t);
+    return t.tv_sec;
+}
 static int rt_pipe(int fd[2]) { return (int)RT_SC2(__NR_pipe2, fd, RT_O_CLOEXEC); }
 static int rt_dup2(int a, int b) { return (int)RT_SC2(__NR_dup2, a, b); }
 static int rt_kill(int pid, int sig) { return (int)RT_SC2(__NR_kill, pid, sig); }
@@ -199,6 +206,7 @@ static void rt_unmap(void *p, rt_size n) { RT_SC2(__NR_munmap, p, n); }
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 static long rt_err(long r) { return r < 0 ? -errno : r; }
@@ -226,6 +234,12 @@ static rt_ssize rt_recv(int fd, void *b, rt_size n, int fl) { return RT_ERR(recv
 static int rt_poll(struct rt_pollfd *f, int n, const struct rt_timespec *t)
 {
     return RT_ERR(ppoll((struct pollfd *)f, (nfds_t)n, (const struct timespec *)t, NULL));
+}
+static long rt_now(void)
+{
+    struct timespec t = {0, 0};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long)t.tv_sec;
 }
 static int rt_fork(void) { return RT_ERR(fork()); }
 static int rt_execve(const char *p, char *const *argv, char *const *envp) { return RT_ERR(execve(p, argv, envp)); }
