@@ -1,15 +1,15 @@
 # Maintainer: gabrielmf1998
 # Local build from this repository:  cd packaging && makepkg -f
 pkgname=maxeco
-pkgver=1.3.0
+pkgver=1.4.0
 pkgrel=1
-pkgdesc="Tray slider with three power levels (Normal, Eco, MaxEco) for the CPU, GPUs and fans"
+pkgdesc="Tray slider from 0% to 100% power saving for the CPU, GPUs and fans"
 arch=('x86_64')
 license=('MIT')
 depends=('glibc' 'systemd' 'polkit' 'curl')
 makedepends=('gcc' 'make')
 optdepends=('nvidia-utils: limits for NVIDIA graphics cards'
-            'libkscreen: optional 60 Hz screens in MaxEco on KDE Plasma (kscreen-doctor)')
+            'libkscreen: optional 60 Hz screens at 100% on KDE Plasma (kscreen-doctor)')
 options=('!debug')
 install=maxeco.install
 

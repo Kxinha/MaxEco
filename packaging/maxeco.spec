@@ -3,9 +3,9 @@
 %global debug_package %{nil}
 
 Name:           maxeco
-Version:        1.3.0
+Version:        1.4.0
 Release:        1
-Summary:        Tray slider with three power levels (Normal, Eco, MaxEco) for the CPU, GPUs and fans
+Summary:        Tray slider from 0% to 100% power saving for the CPU, GPUs and fans
 License:        MIT
 URL:            https://github.com/Kxinha/MaxEco
 Source0:        %{name}-%{version}.tar.gz
@@ -18,10 +18,10 @@ Requires:       polkit
 Requires:       curl
 
 %description
-A three step slider in the system tray. Normal runs everything as usual, Eco
-cuts the power of the CPU and the graphics cards while games stay playable,
-and MaxEco puts them at the lowest power the hardware allows. Going back to
-Normal puts everything back exactly as it was.
+A power saving slider in the system tray, from 0% (off, everything as usual)
+to 100% (the CPU and the graphics cards at the lowest power the hardware
+allows), in steps of 10%. Going back to 0% puts everything back exactly as
+it was.
 
 The tray program is freestanding C (about 64 KB of memory, no CPU while
 idle). A small root helper, started through systemd and allowed by a polkit
@@ -72,11 +72,24 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/share/polkit-1/rules.d/50-maxeco.rules
 /usr/share/applications/maxeco.desktop
 /usr/share/icons/hicolor/scalable/apps/maxeco.svg
-/usr/share/icons/hicolor/scalable/apps/maxeco-tray-normal.svg
-/usr/share/icons/hicolor/scalable/apps/maxeco-tray-eco.svg
-/usr/share/icons/hicolor/scalable/apps/maxeco-tray-max.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-0.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-10.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-20.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-30.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-40.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-50.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-60.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-70.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-80.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-90.svg
+/usr/share/icons/hicolor/scalable/apps/maxeco-tray-100.svg
 
 %changelog
+* Fri Dec 11 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.4.0-1
+- levels in percent, 0% (off) to 100% (lowest power) in steps of 10%, instead of Normal, Eco and MaxEco
+- every limit goes N% of the way from where it was down to the lowest the hardware accepts
+- drivers without an energy preference (acpi-cpufreq) use schedutil below 100% instead of pinning the lowest clock
+
 * Thu Dec 10 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.3.0-1
 - Check for Updates in the menu downloads, checks and installs the new release
 

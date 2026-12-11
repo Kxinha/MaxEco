@@ -202,8 +202,23 @@ def states():
 
 
 
-NORMAL, ECO, MAX, HZ, AUTO, DAILY, UPDATE, QUIT = 1, 2, 3, 5, 6, 7, 9, 10
-ICON = {NORMAL: "maxeco-tray-normal", ECO: "maxeco-tray-eco", MAX: "maxeco-tray-max"}
+NORMAL, ECO, MAX = 0, 50, 100       # levels in percent
+HZ, AUTO, DAILY, UPDATE, QUIT = 13, 14, 15, 17, 18
+LEVEL_LABELS = ["0% Off"] + [f"{p}%" for p in range(10, 100, 10)] + ["100% Max"]
+HZ_LABEL = "60 Hz Screens at 100%"
+
+
+def L(pct):
+    """menu id of a level"""
+    return 1 + pct // 10
+
+
+def ICON(pct):
+    return f"maxeco-tray-{pct // 10 * 10}"
+
+
+def label(pct):
+    return LEVEL_LABELS[pct // 10]
 
 
 def syslog():
@@ -220,13 +235,13 @@ def scroll(delta, direction="vertical"):
 
 def settled(lv):
     """the tray reached level lv and has nothing running"""
-    return spin(lambda: prop("IconName") == ICON[lv] and not prop("ToolTip")[3].startswith("Switching"))
+    return spin(lambda: prop("IconName") == ICON(lv) and not prop("ToolTip")[3].startswith("Switching"))
 
 
 def level_now():
     if not os.path.exists(STATE):
         return "normal"
-    return open(LEVEL).read().strip() if os.path.exists(LEVEL) else "max"
+    return open(LEVEL).read().strip() if os.path.exists(LEVEL) else "100"
 
 
 launch()
@@ -236,12 +251,12 @@ check("item name", name, f"org.kde.StatusNotifierItem-{proc.pid}-1")
 
 props = call("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "GetAll", "(s)",
              ("org.kde.StatusNotifierItem",))[0]
-check("IconName Normal", props["IconName"], "maxeco-tray-normal")
+check("IconName 0%", props["IconName"], "maxeco-tray-0")
 check("Menu path", props["Menu"], "/MenuBar")
 check("ItemIsMenu", props["ItemIsMenu"], True)
 check("Category", props["Category"], "Hardware")
 check("ToolTip title", props["ToolTip"][2], "MaxEco")
-check("ToolTip Normal", props["ToolTip"][3].split("\n")[0], "Normal. Everything runs as usual.")
+check("ToolTip 0%", props["ToolTip"][3].split("\n")[0], "0%, off. Everything runs as usual.")
 check("all SNI properties", sorted(props), sorted(
     ["Category", "Id", "Title", "Status", "WindowId", "IconThemePath", "Menu", "ItemIsMenu",
      "IconName", "IconPixmap", "OverlayIconName", "OverlayIconPixmap", "AttentionIconName",
@@ -252,34 +267,35 @@ for p in ("/", "/StatusNotifierItem", "/MenuBar"):
     print("ok   introspection XML parses for", p)
 mprops = call("/MenuBar", "org.freedesktop.DBus.Properties", "GetAll", "(s)", ("com.canonical.dbusmenu",))[0]
 check("dbusmenu Version", mprops["Version"], 3)
-check("menu entries", labels(), ["Normal", "Eco", "MaxEco", "separator", "60 Hz Screens in MaxEco",
-                                 "Start With System", "Check for Updates Every Day", "separator",
-                                 "Check for Updates", "Quit"])
-check("radio and checkmarks at start", states(), {"Normal": 1, "Eco": 0, "MaxEco": 0, "60 Hz Screens in MaxEco": 0,
-                                                 "Start With System": 0, "Check for Updates Every Day": 1,
-                                                 "Check for Updates": None, "Quit": None})
-check("radio group", [c[1].get("toggle-type") for c in layout()[2][:3]], ["radio"] * 3)
-gp = call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties", "(aias)", ([1, 10], []))[0]
-check("GetGroupProperties", [(i, p["label"]) for i, p in gp], [(1, "Normal"), (10, "Quit")])
+check("menu entries", labels(), LEVEL_LABELS + ["separator", HZ_LABEL, "Start With System",
+                                                "Check for Updates Every Day", "separator", "Check for Updates", "Quit"])
+check("radio and checkmarks at start", states(), dict({l: int(l == "0% Off") for l in LEVEL_LABELS},
+                                                      **{HZ_LABEL: 0, "Start With System": 0,
+                                                         "Check for Updates Every Day": 1,
+                                                         "Check for Updates": None, "Quit": None}))
+check("radio group", [c[1].get("toggle-type") for c in layout()[2][:11]], ["radio"] * 11)
+gp = call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties", "(aias)", ([1, 6, QUIT], []))[0]
+check("GetGroupProperties", [(i, p["label"]) for i, p in gp], [(1, "0% Off"), (6, "50%"), (QUIT, "Quit")])
 check("GetGroupProperties all", len(call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties",
-                                         "(aias)", ([], []))[0]), 11)
-check("GetProperty", call("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (6, "label"))[0],
+                                         "(aias)", ([], []))[0]), 19)
+check("GetProperty", call("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (AUTO, "label"))[0],
       "Start With System")
 check("AboutToShow", call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))[0], False)
 check("AboutToShowGroup", call("/MenuBar", "com.canonical.dbusmenu", "AboutToShowGroup", "(ai)", ([0],)),
       ([], []))
 call("/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "(ii)", (1, 2))
 scroll(0)
-scroll(120)  # wheel up at Normal: already the top
+scroll(120)  # wheel up at 0%: already the top
 scroll(-120, "horizontal")  # sideways is ignored
 call("/", "org.freedesktop.DBus.Peer", "Ping")
 time.sleep(0.3)
-check("Activate, Scroll up at Normal and sideways do nothing", (syslog(), prop("IconName")), ([], "maxeco-tray-normal"))
+check("Activate, Scroll up at 0% and sideways do nothing", (syslog(), prop("IconName")), ([], "maxeco-tray-0"))
 
 # ----------------------------------------------------- errors and abuse
 for args, err in [(("/MenuBar", "com.canonical.dbusmenu", "Nope"), "UnknownMethod"),
                   (("/MenuBar", "com.canonical.dbusmenu", "GetLayout", "(s)", ("x",)), "UnknownMethod"),
                   (("/MenuBar", "com.canonical.dbusmenu", "GetLayout", "(iias)", (99, -1, [])), "InvalidArgs"),
+                  (("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (19, "label")), "InvalidArgs"),
                   (("/nothing", "org.kde.StatusNotifierItem", "Activate", "(ii)", (0, 0)), "UnknownObject"),
                   (("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", "(ss)",
                     ("org.kde.StatusNotifierItem", "Nope")), "UnknownProperty"),
@@ -300,7 +316,7 @@ deep = GLib.Variant("v", GLib.Variant("i", 1))
 for _ in range(60):
     deep = GLib.Variant("v", deep)
 try:
-    call("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", (10, "hovered", deep, 0), timeout=1000)
+    call("/MenuBar", "com.canonical.dbusmenu", "Event", "(isvu)", (QUIT, "hovered", deep, 0), timeout=1000)
 except GLib.Error:
     pass
 try:
@@ -311,34 +327,39 @@ check("still alive after abuse", (prop("Id"), syslog()), ("maxeco", []))
 
 # ------------------------------------------------------------- the levels
 signals.clear()
-click(ECO)
-check("Eco starts maxeco-level@eco", settled(ECO) and level_now() == "eco", True)
-check("systemctl call", syslog(), ["start maxeco-level@eco.service"])
-check("radio on Eco", states()["Eco"], 1)
-check("ToolTip Eco", prop("ToolTip")[3].split("\n")[0],
-      "Eco. CPU and GPU use less power and games still run, quiet fans.")
+click(L(ECO))
+check("50% starts maxeco-level@50", settled(ECO) and level_now() == "50", True)
+check("systemctl call", syslog(), ["start maxeco-level@50.service"])
+check("radio on 50%", (states()["50%"], sum(states()[l] for l in LEVEL_LABELS)), (1, 1))
+check("ToolTip 50%", prop("ToolTip")[3].split("\n")[0],
+      "50%. CPU and GPU limits 50% of the way down to their lowest, quiet fans.")
 check("signals sent", {"LayoutUpdated", "NewIcon", "NewToolTip"} <= set(signals), True)
 spin(lambda: signals.count("NewToolTip") >= 2)
 check("one switch redraws the icon once (tooltip twice)", (signals.count("NewIcon"), signals.count("NewToolTip")), (1, 2))
-check("saved level eco", saved(), "eco\n")
+check("saved level 50", saved(), "50\n")
 check("power-profiles-daemon is left alone", holds, [])
-click(ECO)
+click(L(ECO))
 time.sleep(0.3)
 check("the active level again does nothing", len(syslog()), 1)
-click(MAX)
-check("MaxEco starts maxeco-level@max", settled(MAX) and level_now() == "max", True)
-check("systemctl call", syslog()[-1], "start maxeco-level@max.service")
-check("saved level max", saved(), "max\n")
-check("ToolTip MaxEco", prop("ToolTip")[3].split("\n")[0], "MaxEco. CPU and GPU at their lowest power, quiet fans.")
+for pct in (10, 90, 30):
+    click(L(pct))
+    check(f"{pct}% starts maxeco-level@{pct} with its icon", settled(pct) and level_now() == str(pct), True)
+check("no screen change below 100%", (klog(), screens()), ([], ORIGINAL))
+click(L(MAX))
+check("100% starts maxeco-level@100", settled(MAX) and level_now() == "100", True)
+check("systemctl call", syslog()[-1], "start maxeco-level@100.service")
+check("saved level 100", saved(), "100\n")
+check("ToolTip 100%", prop("ToolTip")[3].split("\n")[0], "100%. CPU and GPU at their lowest power, quiet fans.")
 check("no screen change without the 60 Hz option", (klog(), screens()), ([], ORIGINAL))
 
 click(HZ)
 check("60 Hz option puts the fast screens at 60 Hz (disabled one untouched)", spin(lambda: klog() == [ECO_ARGS]), True)
-check("screens now", screens(), "HDMI-A-2 1\nDP-4 29\nHDMI-A-1 40\n")
-check("option saved", (states()["60 Hz Screens in MaxEco"], os.path.exists(HZ_FILE)), (1, True))
+AT60 = "HDMI-A-2 1\nDP-4 29\nHDMI-A-1 40\n"
+check("screens now", spin(lambda: screens() == AT60) and screens(), AT60)
+check("option saved", (states()[HZ_LABEL], os.path.exists(HZ_FILE)), (1, True))
 check("previous modes saved", open(DISPLAY_FILE).read(), "HDMI-A-2 1920 1080 10000\nDP-4 1920 1080 24000\n")
-check("ToolTip MaxEco 60 Hz", prop("ToolTip")[3].split("\n")[0],
-      "MaxEco. CPU and GPU at their lowest power, quiet fans, screens at 60 Hz.")
+check("ToolTip 100% 60 Hz", prop("ToolTip")[3].split("\n")[0],
+      "100%. CPU and GPU at their lowest power, quiet fans, screens at 60 Hz.")
 check("login restore entry while not starting with the system", os.path.exists(RESTORE_ENTRY), True)
 check("restore entry Exec", [l for l in open(RESTORE_ENTRY) if l.startswith("Exec=")],
       [f"Exec={BIN} --restore-display\n"])
@@ -358,60 +379,78 @@ call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))
 check("Hidden=true counts as off", states()["Start With System"], 0)
 os.remove(auto)
 
-click(ECO)
-check("MaxEco to Eco", settled(ECO) and level_now() == "eco", True)
-check("leaving MaxEco puts the screens back", (klog()[-1:], screens(), os.path.exists(DISPLAY_FILE)),
+click(L(90))
+check("100% to 90%", settled(90) and level_now() == "90", True)
+check("leaving 100% puts the screens back", (klog()[-1:], screens(), os.path.exists(DISPLAY_FILE)),
       ([BACK_ARGS], ORIGINAL, False))
 check("restore entry removed", os.path.exists(RESTORE_ENTRY), False)
-click(MAX)
-check("back to MaxEco goes to 60 Hz again", settled(MAX) and spin(lambda: screens() != ORIGINAL), True)
+click(L(MAX))
+check("back to 100% goes to 60 Hz again", settled(MAX) and spin(lambda: screens() != ORIGINAL), True)
 click(HZ)
 check("unchecking the option puts the screens back", spin(lambda: screens() == ORIGINAL), True)
-check("option removed", (states()["60 Hz Screens in MaxEco"], os.path.exists(HZ_FILE)), (0, False))
-check("still MaxEco", level_now(), "max")
+check("option removed", (states()[HZ_LABEL], os.path.exists(HZ_FILE)), (0, False))
+check("still 100%", level_now(), "100")
 n = len(klog())
 click(HZ)
-check("checking it again in MaxEco", spin(lambda: screens() != ORIGINAL), True)
+check("checking it again at 100%", spin(lambda: screens() != ORIGINAL), True)
 
-click(NORMAL)
-check("Normal stops maxeco.service", settled(NORMAL) and level_now() == "normal", True)
+click(L(NORMAL))
+check("0% stops maxeco.service", settled(NORMAL) and level_now() == "normal", True)
 check("systemctl call", syslog()[-1], "stop maxeco.service")
-check("saved level normal", saved(), "normal\n")
-check("Normal puts the screens back", (klog()[-1:], screens(), os.path.exists(DISPLAY_FILE)),
+check("saved level 0", saved(), "0\n")
+check("0% puts the screens back", (klog()[-1:], screens(), os.path.exists(DISPLAY_FILE)),
       ([BACK_ARGS], ORIGINAL, False))
 
 # ----------------------------------------------------------- mouse wheel
 open(LOG, "w").close()
 scroll(-120)
-check("wheel down: Eco", settled(ECO) and level_now() == "eco", True)
+check("wheel down: 10%", settled(10) and level_now() == "10", True)
 scroll(-60)
 time.sleep(0.3)
-check("half a notch does nothing yet", level_now(), "eco")
+check("half a notch does nothing yet", level_now(), "10")
 scroll(-60)
-check("the other half: MaxEco", settled(MAX) and level_now() == "max", True)
-check("MaxEco by the wheel also follows the 60 Hz option", spin(lambda: screens() != ORIGINAL), True)
+check("the other half: 20%", settled(20) and level_now() == "20", True)
+scroll(240)
+check("two notches up: 0% in one step", settled(NORMAL) and level_now() == "normal", True)
+check("systemctl calls", syslog(), ["start maxeco-level@10.service", "start maxeco-level@20.service",
+                                    "stop maxeco.service"])
+click(L(90))
+settled(90)
+scroll(-120)
+check("wheel down to 100% also follows the 60 Hz option", settled(MAX) and spin(lambda: screens() != ORIGINAL), True)
+n = len(syslog())
 scroll(-120)
 time.sleep(0.3)
-check("wheel down at MaxEco: already the bottom", len(syslog()), 2)
-scroll(240)
-check("two notches up: Normal in one step", settled(NORMAL) and level_now() == "normal", True)
-check("systemctl calls", syslog(), ["start maxeco-level@eco.service", "start maxeco-level@max.service",
-                                    "stop maxeco.service"])
-check("screens back", screens(), ORIGINAL)
+check("wheel down at 100%: already the bottom", len(syslog()), n)
+scroll(120)
+check("wheel up from 100%: 90% and the screens back", settled(90) and spin(lambda: screens() == ORIGINAL), True)
+click(L(NORMAL))
+settled(NORMAL)
 open(LOG, "w").close()
 scroll(-120)
 time.sleep(0.05)
-scroll(-120)  # while Eco is still being applied
-check("fast wheel: the last pick wins", settled(MAX) and level_now() == "max", True)
-check("systemctl calls", syslog(), ["start maxeco-level@eco.service", "start maxeco-level@max.service"])
+scroll(-120)  # while 10% is still being applied
+check("fast wheel: the last pick wins", settled(20) and level_now() == "20", True)
+check("systemctl calls", syslog(), ["start maxeco-level@10.service", "start maxeco-level@20.service"])
 scroll(120)
 time.sleep(0.05)
 scroll(120)
 time.sleep(0.05)
 scroll(-120)
-check("up, up, down ends on Eco", settled(ECO) and level_now() == "eco", True)
-check("screens back after leaving MaxEco", spin(lambda: screens() == ORIGINAL), True)
-click(NORMAL)
+check("up, up, down ends on 10%", settled(10) and level_now() == "10", True)
+# a level set by hand, between the steps
+open(LEVEL, "w").write("37\n")
+call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))
+check("37% set outside: icon of 30%, no radio marked",
+      (prop("IconName"), sum(states()[l] for l in LEVEL_LABELS), prop("ToolTip")[3].split("\n")[0]),
+      ("maxeco-tray-30", 0, "37%. CPU and GPU limits 37% of the way down to their lowest, quiet fans."))
+scroll(-120)
+check("wheel down from 37%: 40%", settled(40) and level_now() == "40", True)
+open(LEVEL, "w").write("37\n")
+call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))
+scroll(120)
+check("wheel up from 37%: 30%", settled(30) and level_now() == "30", True)
+click(L(NORMAL))
 settled(NORMAL)
 
 # --------------------------------------------------- failure and Quit
@@ -421,12 +460,12 @@ launch({"FAKE_RC": "1"})
 spin(lambda: registered and registered[-1] != name)
 name = item()
 k = len(klog())
-click(MAX)
+click(L(MAX))
 check("failed switch shows a notification", spin(lambda: notifications), True)
-check("notification text", notifications[-1][0], "MaxEco could not switch to MaxEco")
-check("icon and radio back on Normal", spin(lambda: prop("IconName") == "maxeco-tray-normal") and states()["Normal"], 1)
+check("notification text", notifications[-1][0], "MaxEco could not switch to 100%")
+check("icon and radio back on 0%", spin(lambda: prop("IconName") == "maxeco-tray-0") and states()["0% Off"], 1)
 check("failed switch leaves the screens alone", (len(klog()), screens()), (k, ORIGINAL))
-check("saved level stays normal", saved(), "normal\n")
+check("saved level stays 0", saved(), "0\n")
 proc.send_signal(signal.SIGTERM)
 proc.wait(5)
 
@@ -435,17 +474,17 @@ spin(lambda: registered[-1] != name)
 name = item()
 second = subprocess.run([BIN], env=env, capture_output=True, text=True, timeout=5)
 check("second instance refuses to run", (second.returncode, second.stderr.strip()), (0, "maxeco: already running"))
-click(MAX)
+click(L(MAX))
 settled(MAX)
 check("screens at 60 Hz", spin(lambda: screens() != ORIGINAL), True)
 open(LOG, "w").close()
 click(QUIT)
-check("Quit in MaxEco stops the service and exits", proc.wait(5), 0)
+check("Quit at 100% stops the service and exits", proc.wait(5), 0)
 check("Quit ran systemctl stop", syslog(), ["stop maxeco.service"])
 check("Quit leaves the system as before", (os.path.exists(STATE), os.path.exists(LEVEL)), (False, False))
 check("Quit puts the screens back", (screens(), os.path.exists(DISPLAY_FILE), os.path.exists(RESTORE_ENTRY)),
       (ORIGINAL, False, False))
-check("Quit saves normal", saved(), "normal\n")
+check("Quit saves 0", saved(), "0\n")
 
 # ------------------------------------------------------------- update
 launch()
@@ -459,7 +498,7 @@ click(DAILY)
 check("daily check on again", spin(lambda: not os.path.exists(NODAILY)) and states()["Check for Updates Every Day"], 1)
 click(UPDATE)
 check("update runs the script", spin(lambda: os.path.exists(ULOG)) and open(ULOG).read(), f"{version} {BIN}\n")
-click(MAX)
+click(L(MAX))
 settled(MAX)
 open(LOG, "w").close()
 open(os.path.join(TMP, "new"), "w").close()
@@ -468,7 +507,7 @@ time.sleep(0.3)
 click(UPDATE)
 check("a new version: the tray starts again", spin(lambda: len(registered) > seen), True)
 check("same process, same item", (proc.poll(), item()), (None, name))
-check("the level stays on", (spin(lambda: prop("IconName") == ICON[MAX]), level_now(), syslog()), (True, "max", []))
+check("the level stays on", (spin(lambda: prop("IconName") == ICON(MAX)), level_now(), syslog()), (True, "100", []))
 click(QUIT)
 check("and Quit still works", proc.wait(5), 0)
 
@@ -476,13 +515,13 @@ launch()
 spin(lambda: registered[-1] != name)
 name = item()
 open(LOG, "w").close()
-click(ECO)
-click(QUIT)  # while Eco is still being applied
-check("Quit during a switch waits, then goes back to Normal and exits", proc.wait(5), 0)
-check("systemctl calls", syslog(), ["start maxeco-level@eco.service", "stop maxeco.service"])
+click(L(ECO))
+click(QUIT)  # while 50% is still being applied
+check("Quit during a switch waits, then goes back to 0% and exits", proc.wait(5), 0)
+check("systemctl calls", syslog(), ["start maxeco-level@50.service", "stop maxeco.service"])
 check("nothing left on", level_now(), "normal")
 
-# ------------------- PC turned off in MaxEco (screens stayed at 60)
+# ------------------- PC turned off at 100% (screens stayed at 60)
 def turned_off_at_60():
     subprocess.run([os.path.join(HERE, "fake-kscreen-doctor"), *ECO_ARGS.split()], env=env, check=True)
     os.makedirs(os.path.dirname(RESTORE_ENTRY), exist_ok=True)
@@ -515,13 +554,13 @@ proc.send_signal(signal.SIGTERM)
 proc.wait(5)
 
 # ----------------------------------------- the saved level after a reboot
-for word, lv, unit in (("eco", ECO, "eco"), ("max", MAX, "max"), ("on", MAX, "max")):
+for word, lv in (("eco", ECO), ("70", 70), ("max", MAX), ("on", MAX)):
     open(SAVED, "w").write(word + "\n")
     open(LOG, "w").close()
     launch()
     spin(lambda: registered[-1] != name)
     name = item()
-    check(f"saved {word!r} is applied again at start", settled(lv) and syslog() == [f"start maxeco-level@{unit}.service"],
+    check(f"saved {word!r} is applied again at start", settled(lv) and syslog() == [f"start maxeco-level@{lv}.service"],
           True)
     if word != "on":
         proc.send_signal(signal.SIGTERM)
@@ -531,10 +570,10 @@ check("and with the 60 Hz option the screens go to 60 Hz again", spin(lambda: sc
 # level changed behind the tray's back
 open(LEVEL, "w").write("eco\n")
 call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))
-check("outside change to Eco picked up when the menu opens", (prop("IconName"), states()["Eco"]), ("maxeco-tray-eco", 1))
+check("outside change to eco (1.3 name) picked up as 50%", (prop("IconName"), states()["50%"]), ("maxeco-tray-50", 1))
 os.remove(STATE)
 call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))
-check("outside stop picked up", (prop("IconName"), states()["Normal"]), ("maxeco-tray-normal", 1))
+check("outside stop picked up", (prop("IconName"), states()["0% Off"]), ("maxeco-tray-0", 1))
 check("saved screen modes kept for later", open(DISPLAY_FILE).read(),
       "HDMI-A-2 1920 1080 10000\nDP-4 1920 1080 24000\n")
 

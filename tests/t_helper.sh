@@ -18,7 +18,7 @@ for i in $(seq 0 15); do
   mk $P/cpuinfo_max_freq 5271622
   mk $P/scaling_max_freq 5271622
 done
-mk $C/policy5/scaling_max_freq 2000000   # the user already capped this one below Eco
+mk $C/policy5/scaling_max_freq 2000000   # the user already capped this one below 50 %
 mk $C/boost 1
 D=$T/root/sys/class/drm
 # integrated AMD GPU, no screen, no power cap
@@ -64,9 +64,11 @@ lvl() { cat $T/run/level 2>/dev/null || echo none; }
 points() { for k in 1 2 3 4 5; do printf '%s/%s ' $(cat $H/hwmon3/pwm$1_auto_point${k}_temp) $(cat $H/hwmon3/pwm$1_auto_point${k}_pwm); done; }
 CURVE="25000/89 55000/89 70000/153 80000/255 90000/255 "
 
-check "status while off" "$($HELPER status)" "level: Normal"
+check "status while off" "$($HELPER status)" "level: 0 % (Normal)"
 $HELPER resume; check "resume while off does nothing" "$(cat $C/policy0/scaling_governor) $(lvl)" "performance none"
-$HELPER level bogus 2>/dev/null; check "unknown level refused" "$? $(test -e $T/run/state && echo saved || echo nothing)" "2 nothing"
+for bad in bogus 0 101 -5 5x 0050; do
+  $HELPER level $bad 2>/dev/null; check "level $bad refused" "$? $(test -e $T/run/state && echo saved || echo nothing)" "2 nothing"
+done
 
 $HELPER save > $T/save.log
 check "save changes nothing" "$(cat $C/policy7/scaling_governor) $(cat $H/hwmon3/pwm2_enable) $(lvl)" "performance 0 none"
@@ -74,40 +76,49 @@ check "state lines (16 gov + 16 epp + 16 max + 2 amd levels + 1 amd cap + 2 fans
 check "state mode" "$(stat -c %a $T/run/state)" 644
 mk $H/hwmon3/fan1_input 700   # a fan that starts after the save is not in the state
 
-echo "--- Eco"
-$HELPER level eco > $T/eco.log
+echo "--- 50 %"
+$HELPER level 50 > $T/eco.log
 check "governor" "$(cat $C/policy7/scaling_governor)" powersave
 check "epp" "$(cat $C/policy7/energy_performance_preference)" balance_power
-check "max freq 60 %" "$(cat $C/policy15/scaling_max_freq)" 3162973
+check "max freq halfway to the lowest" "$(cat $C/policy15/scaling_max_freq)" 2937501
 check "a lower cap set by the user is kept" "$(cat $C/policy5/scaling_max_freq)" 2000000
 check "boost left alone" "$(cat $C/boost)" 1
 check "unused AMD GPU low" "$(cat $D/card1/device/power_dpm_force_performance_level)" low
 check "AMD GPU with a screen keeps its level" "$(cat $D/card3/device/power_dpm_force_performance_level)" auto
-check "AMD power cap 60 % of default" "$(cat $A/power1_cap)" 132000000
+check "AMD power cap halfway from default to minimum" "$(cat $A/power1_cap)" 160000000
 check "fan curve mode" "$(cat $H/hwmon3/pwm2_enable) $(cat $H/hwmon3/pwm4_enable)" "5 5"
 check "fan curve follows the CPU" "$(cat $H/hwmon3/pwm2_temp_sel)" 7
 check "fan curve points" "$(points 4)" "$CURVE"
 check "fan not in the saved state untouched" "$(cat $H/hwmon3/pwm1_enable) $(cat $H/hwmon3/pwm1_auto_point1_pwm)" "0 50"
 check "other chip untouched" "$(cat $H/hwmon4/pwm1_enable) $(cat $H/hwmon4/pwm1)" "1 128"
 check "chip without CPU input untouched" "$(cat $H/hwmon5/pwm1_enable)" 0
-check "level file" "$(lvl) $(stat -c %a $T/run/level)" "eco 644"
-check "status" "$($HELPER status | head -1)" "level: Eco"
+check "level file" "$(lvl) $(stat -c %a $T/run/level)" "50 644"
+check "status" "$($HELPER status | head -1)" "level: 50 %"
 $HELPER save > /dev/null
 check "a second save keeps the original values" "$(grep -c 'scaling_governor	performance' $T/run/state)" 16
 
-echo "--- MaxEco"
+echo "--- 100 %"
 mk $H/hwmon3/pwm2 120   # what the chip shows while it runs the curve
-$HELPER level max > $T/max.log
+$HELPER level 100 > $T/max.log
 check "max freq lowest" "$(cat $C/policy15/scaling_max_freq) $(cat $C/policy5/scaling_max_freq)" "603379 603379"
 check "epp power" "$(cat $C/policy7/energy_performance_preference)" power
 check "AMD GPU with a screen low" "$(cat $D/card3/device/power_dpm_force_performance_level)" low
-check "AMD power cap" "$(cat $A/power1_cap)" 132000000
+check "AMD power cap at its minimum" "$(cat $A/power1_cap)" 100000000
 check "fan curve already running is not rewritten" "$(cat $H/hwmon3/pwm2) $(cat $H/hwmon3/pwm2_enable)" "120 5"
-check "level file" "$(lvl)" max
+check "level file" "$(lvl)" 100
 
-echo "--- back to Eco"
+echo "--- 10 %"
+$HELPER level 10 > /dev/null
+check "10 % values" "$(cat $C/policy15/scaling_max_freq) $(cat $C/policy7/energy_performance_preference) $(cat $C/policy7/scaling_governor)" "4804798 balance_performance powersave"
+check "10 % keeps the lower AMD cap the user had" "$(cat $A/power1_cap)" 200000000
+check "10 % unused AMD GPU still low" "$(cat $D/card1/device/power_dpm_force_performance_level)" low
+for p in 33:balance_performance 34:balance_power 66:balance_power 67:power; do
+  $HELPER level ${p%%:*} > /dev/null
+  check "epp at ${p%%:*} %" "$(cat $C/policy7/energy_performance_preference)" ${p#*:}
+done
+echo "--- back to 50 % by its old name"
 $HELPER level eco > /dev/null
-check "Eco values again" "$(cat $C/policy15/scaling_max_freq) $(cat $C/policy7/energy_performance_preference)" "3162973 balance_power"
+check "eco = 50 %" "$(cat $C/policy15/scaling_max_freq) $(cat $C/policy7/energy_performance_preference) $(lvl)" "2937501 balance_power 50"
 check "AMD level back to the original" "$(cat $D/card3/device/power_dpm_force_performance_level)" auto
 check "user cap back" "$(cat $C/policy5/scaling_max_freq)" 2000000
 
@@ -115,7 +126,7 @@ echo "--- resume"
 mk $C/policy3/scaling_max_freq 5271622   # forgotten during a suspend
 mk $H/hwmon3/pwm4_enable 1               # another tool set the fan to manual
 $HELPER resume > $T/resume.log
-check "resume applies the current level" "$(cat $C/policy3/scaling_max_freq) $(cat $H/hwmon3/pwm4_enable) $(lvl)" "3162973 5 eco"
+check "resume applies the current level" "$(cat $C/policy3/scaling_max_freq) $(cat $H/hwmon3/pwm4_enable) $(lvl)" "2937501 5 50"
 check "resume rewrites the whole fan curve" "$(points 4)" "$CURVE"
 
 # tampering: a path outside the tree must be ignored on restore
@@ -139,11 +150,35 @@ check "nvidia card untouched" "$(ls $D/card2/device)" vendor
 
 echo "--- MaxEco 1.1 command"
 $HELPER on > /dev/null
-check "on = MaxEco, saving first" "$(cat $C/policy0/scaling_max_freq) $(lvl) $(grep -c 'scaling_governor	performance' $T/run/state)" "603379 max 16"
+check "on = 100 %, saving first" "$(cat $C/policy0/scaling_max_freq) $(lvl) $(grep -c 'scaling_governor	performance' $T/run/state)" "603379 100 16"
 rm $T/run/level   # state saved by MaxEco 1.1 has no level file
-check "no level file counts as MaxEco" "$($HELPER status | head -1)" "level: MaxEco"
+check "no level file counts as 100 %" "$($HELPER status | head -1)" "level: 100 %"
 $HELPER off > /dev/null
 check "and off restores it" "$(cat $C/policy0/scaling_max_freq) $(cat $C/policy0/scaling_governor)" "5271622 performance"
+
+echo "--- level file of MaxEco 1.3"
+$HELPER level 30 > /dev/null; echo max > $T/run/level
+check "old name max read as 100" "$($HELPER status | head -1)" "level: 100 %"
+$HELPER off > /dev/null
+
+echo "--- CPU driver without an energy preference (acpi-cpufreq)"
+S=$T/root2/sys/devices/system/cpu/cpufreq/policy0
+mk $S/scaling_available_governors "conservative ondemand userspace powersave performance schedutil"
+mk $S/scaling_governor performance
+mk $S/cpuinfo_min_freq 800000
+mk $S/cpuinfo_max_freq 3600000
+mk $S/scaling_max_freq 3600000
+R2="env MAXECO_SYSROOT=$T/root2 MAXECO_RUNDIR=$T/run2 $HELPER"
+$R2 level 50 > /dev/null
+check "below 100 %: schedutil, not powersave (it would pin the lowest clock)" "$(cat $S/scaling_governor) $(cat $S/scaling_max_freq)" "schedutil 2200000"
+$R2 level 100 > /dev/null
+check "100 %: powersave at the lowest clock" "$(cat $S/scaling_governor) $(cat $S/scaling_max_freq)" "powersave 800000"
+$R2 off > /dev/null
+check "off: performance again" "$(cat $S/scaling_governor) $(cat $S/scaling_max_freq)" "performance 3600000"
+mk $S/scaling_governor ondemand
+$R2 level 50 > /dev/null
+check "a governor other than performance is kept below 100 %" "$(cat $S/scaling_governor)" ondemand
+$R2 off > /dev/null
 
 cat $T/save.log $T/eco.log $T/max.log $T/resume.log $T/off.log
 exit $fail

@@ -1,6 +1,6 @@
 # MaxEco
 
-**Um slider de três posições na bandeja do sistema. O Normal deixa tudo como sempre, o Eco corta o consumo do processador e das placas de vídeo e ainda deixa jogar, e o MaxEco coloca os dois no menor consumo que o hardware aceita. Voltar pro Normal devolve tudo exatamente como estava.**
+**Um slider de economia de energia na bandeja do sistema, de 0 % a 100 % em passos de 10 %. O 0 % é desligado, tudo roda exatamente como estava. O 100 % coloca o processador e as placas de vídeo no menor consumo, clock e voltagem que o hardware aceita. Cada passo no meio leva cada limite essa porcentagem do caminho pra baixo, então 30 % é um corte leve que os jogos quase nem sentem e 70 % é um corte forte. Voltar pro 0 % devolve tudo exatamente como estava.**
 
 [English](README.md)
 
@@ -14,54 +14,60 @@ O menu da bandeja:
 
 | Opção | O que faz |
 |---|---|
-| **Normal**, **Eco**, **MaxEco** | O nível, sempre um dos três fica marcado. A rodinha do mouse em cima do ícone também troca, pra baixo vai em direção ao MaxEco e pra cima em direção ao Normal |
-| **60 Hz Screens in MaxEco** | Desmarcada por padrão. Marcada, todo monitor acima de 60 Hz vai pra 60 Hz enquanto o MaxEco estiver ligado. Trocar a taxa deixa a tela preta por um ou dois segundos, por isso é opcional |
+| **0% Off**, **10%** ... **90%**, **100% Max** | O nível, sempre um fica marcado. A rodinha do mouse em cima do ícone também troca, 10 % por clique, pra baixo em direção aos 100 % e pra cima em direção aos 0 % |
+| **60 Hz Screens at 100%** | Desmarcada por padrão. Marcada, todo monitor acima de 60 Hz vai pra 60 Hz enquanto os 100 % estiverem ligados. Trocar a taxa deixa a tela preta por um ou dois segundos, por isso é opcional |
 | **Start With System** | Abre o ícone junto com o login. O nível que estava ligado quando você saiu ou desligou o PC volta sozinho |
 | **Check for Updates** | Baixa a versão nova, confere o SHA256, instala e reabre o ícone no mesmo nível. **Check for Updates Every Day** faz a procura sozinho |
-| **Quit** | Sempre volta pro Normal primeiro e depois fecha o programa |
+| **Quit** | Sempre volta pro 0 % primeiro e depois fecha o programa |
 
-O ícone acende conforme o nível. Apagado (só o contorno cinza) no Normal, aceso até a metade no Eco e todo aceso, com brilho, no MaxEco. Ele nunca pisca nem tem animação.
+O ícone enche conforme o nível. Só o contorno cinza em 0 %, uma folha verde que enche de baixo pra cima 10 % por passo, e toda acesa, com brilho, em 100 %. Ele nunca pisca nem tem animação.
 
-![O ícone da bandeja no Normal, no Eco e no MaxEco, num painel escuro e num claro](docs/tray-icons.png)
+![O ícone da bandeja de 0 % a 100 %, num painel escuro e num claro](docs/tray-icons.png)
+
+Quem vem da 1.3 ou mais antiga, o Eco vira 50 % e o MaxEco vira 100 %.
 
 ## O que cada nível muda
 
-| Parte | Eco | MaxEco |
+N % quer dizer que cada limite anda N % do caminho entre onde estava (0 %) e o menor valor que o hardware aceita (100 %).
+
+| Parte | N % (1 a 99) | 100 % |
 |---|---|---|
-| Processador (qualquer driver cpufreq, amd-pstate, intel_pstate, acpi-cpufreq) | governor `powersave`, preferência de energia `balance_power`, frequência máxima em 60 % da maior (3,16 GHz num Ryzen 7 9800X3D, então sem turbo) | governor `powersave`, preferência de energia `power`, frequência máxima = a menor |
-| Vídeo AMD (amdgpu) | limite de energia em 60 % do padrão. Uma placa sem monitor e sem limite de energia (um vídeo integrado parado) vai pra `low` | `power_dpm_force_performance_level = low` |
-| Vídeo NVIDIA (pela NVML, a biblioteca do próprio driver) | limite de energia em 60 % do padrão (nunca abaixo do mínimo da placa), clock do núcleo até 60 % do maior, clock da memória até 75 % | limite de energia no mínimo, clocks de núcleo e memória travados nos menores valores |
+| Processador (qualquer driver cpufreq, amd-pstate, intel_pstate, acpi-cpufreq) | frequência máxima N % do caminho entre o clock mais alto e o mais baixo (num Ryzen 7 9800X3D, 4,80 GHz em 10 %, 2,94 GHz em 50 %, 1,07 GHz em 90 %). Governor `powersave`, preferência de energia `balance_performance` até 33 %, `balance_power` até 66 %, `power` acima disso. Drivers sem preferência de energia (acpi-cpufreq) usam `schedutil` no lugar do `performance`, porque o `powersave` deles prende o clock no mínimo | frequência máxima = a menor, governor `powersave`, preferência de energia `power` |
+| Vídeo AMD (amdgpu) | limite de energia N % do caminho entre o padrão e o mínimo. Uma placa sem monitor e sem limite de energia (um vídeo integrado parado) vai pra `low` | limite de energia no mínimo e `power_dpm_force_performance_level = low` |
+| Vídeo NVIDIA (pela NVML, a biblioteca do próprio driver) | limite de energia N % do caminho entre o padrão e o mínimo da placa, clocks de núcleo e memória limitados N % do caminho pra baixo (arredondados pro próximo clock que a placa tem) | limite de energia no mínimo, clocks de núcleo e memória travados nos menores valores |
 | Fans da placa-mãe (chips Nuvoton nct67xx, da maioria das placas ASUS, MSI e ASRock) | cada fan que está girando ganha uma curva silenciosa gravada no próprio chip, seguindo a temperatura do processador. 35 % até 55 °C, 60 % em 70 °C, 100 % a partir de 80 °C | a mesma curva |
 | Fans da placa de vídeo NVIDIA | ficam como estavam | ficam como estavam |
 | Monitores | não mexe | não mexe, ou 60 Hz com a opção acima |
 
-O Eco nunca aumenta um limite. Se algo já estava mais baixo (por você ou por outro programa), fica onde estava.
+Clock mais baixo também quer dizer voltagem mais baixa. O processador e a placa de vídeo escolhem a voltagem pelo clock em que rodam, então 100 % é a menor voltagem, calor e consumo que os chips permitem sozinhos. O MaxEco nunca faz undervolt nem passa dos limites que o hardware informa, então nenhum nível faz mal ao hardware, e um processador em 100 % de uso com o clock limitado continua gastando pouco.
 
-Trocar entre Eco e MaxEco vai direto de um pro outro, sem passar pelo Normal, e uma curva de fan que já está rodando não é gravada de novo.
+Um nível nunca aumenta um limite. Se algo já estava mais baixo (por você ou por outro programa), fica onde estava.
 
-Antes de mudar qualquer coisa, o helper root grava os valores atuais em `/run/maxeco/state`. O **Normal** escreve esses valores de volta. O `/run` fica na memória, então um reboot (ou queda de luz) sempre começa limpo, nada é alterado no disco.
+Trocar de nível vai direto de um pro outro, sem passar pelo 0 %, e uma curva de fan que já está rodando não é gravada de novo.
+
+Antes de mudar qualquer coisa, o helper root grava os valores atuais em `/run/maxeco/state`. O **0%** escreve esses valores de volta. O `/run` fica na memória, então um reboot (ou queda de luz) sempre começa limpo, nada é alterado no disco.
 
 As curvas das fans rodam dentro do chip das fans, não num programa. Então elas continuam acelerando as fans se algo esquentar, mesmo com o MaxEco fechado ou travado. Se o chip recusar a curva, aquela fan volta para 100 %.
 
-As fans da placa de vídeo ficam de fora de propósito. A NVML informa 30 % como a menor velocidade de uma RTX 3060 Ti, mas em 30 % as fans dela nem giram (0 RPM, medido), então uma velocidade fixa baixa não é segura. A curva automática da própria placa também não é silenciosa, ela ficou em 53 % com a GPU a 46 °C, mais alto que os 47 % que o dono já usava. Os dois níveis gastam menos que o Normal, então as fans que você já usa dão conta.
+As fans da placa de vídeo ficam de fora de propósito. A NVML informa 30 % como a menor velocidade de uma RTX 3060 Ti, mas em 30 % as fans dela nem giram (0 RPM, medido), então uma velocidade fixa baixa não é segura. A curva automática da própria placa também não é silenciosa, ela ficou em 53 % com a GPU a 46 °C, mais alto que os 47 % que o dono já usava. Todo nível gasta menos que o 0 %, então as fans que você já usa dão conta.
 
-Os monitores são a única parte que o KDE lembra depois de um reboot. Por isso, quando a opção de 60 Hz é usada, a bandeja guarda os modos anteriores em `~/.config/maxeco/display`. Se o PC for desligado no MaxEco com os monitores em 60 Hz, o próximo login devolve os modos (a bandeja faz isso quando abre junto com o sistema, senão uma pequena entrada de autostart, `maxeco --restore-display`, que se apaga depois). O GNOME não tem uma ferramenta de linha de comando para isso, então lá a opção não faz nada.
+Os monitores são a única parte que o KDE lembra depois de um reboot. Por isso, quando a opção de 60 Hz é usada, a bandeja guarda os modos anteriores em `~/.config/maxeco/display`. Se o PC for desligado em 100 % com os monitores em 60 Hz, o próximo login devolve os modos (a bandeja faz isso quando abre junto com o sistema, senão uma pequena entrada de autostart, `maxeco --restore-display`, que se apaga depois). O GNOME não tem uma ferramenta de linha de comando para isso, então lá a opção não faz nada.
 
 Não mexe, de propósito, no perfil do power-profiles-daemon, na chave de boost/turbo (o power-profiles-daemon escreve o boost de cada núcleo por conta própria, e o limite de frequência já impede o turbo), no ASPM do PCIe nem na economia de energia do USB.
 
 ### Medido
 
-Ryzen 7 9800X3D + RTX 3060 Ti, com o Roblox aberto em segundo plano (uma cena leve), média de 8 segundos:
+Ryzen 7 9800X3D + RTX 3060 Ti, com o Roblox aberto em segundo plano (uma cena leve), média de 8 segundos, medido na 1.2 (o Eco dela ficava entre os 50 % e os 80 % de hoje, o MaxEco dela é o 100 % de hoje):
 
-| | Normal | Eco | MaxEco |
+| | 0 % | Eco antigo | 100 % |
 |---|---|---|---|
 | Processador, pacote inteiro (RAPL) | 38,8 W | 28,5 W | 23,9 W |
 | Placa de vídeo (NVML) | 106,5 W | 57,1 W | 33,7 W |
 | Uso da placa de vídeo | 16 % | 31 % | 98 % |
 
-No MaxEco a placa de vídeo trabalha a 98 % só pra mostrar essa cena leve, por isso os jogos ficam lentos nele (uns 30 FPS no Roblox). O Eco deixa bastante folga. Com o Roblox na frente e em movimento, o MaxEco levou a placa de 164,9 W para 32,4 W.
+Em 100 % a placa de vídeo trabalha a 98 % só pra mostrar essa cena leve, por isso os jogos ficam lentos nele (uns 30 FPS no Roblox). Os níveis mais baixos deixam bastante folga. Com o Roblox na frente e em movimento, o 100 % levou a placa de 164,9 W para 32,4 W.
 
-O número do processador não desce muito mais nesse chip, a maior parte dos 24 W é o die de I/O. Os núcleos em si caem para 0,2 W no MaxEco.
+O número do processador não desce muito mais nesse chip, a maior parte dos 24 W é o die de I/O. Os núcleos em si caem para 0,2 W em 100 %.
 
 ## Quanto pesa
 
@@ -102,13 +108,13 @@ Ou baixe o pacote você mesmo em [Releases](https://github.com/Kxinha/MaxEco/rel
 
 | Distro | Arquivo | Instalar | Remover |
 |---|---|---|---|
-| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.2.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.2.1-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
-| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.2.1-1_amd64.deb` | `sudo apt install ./maxeco_1.2.1-1_amd64.deb` | `sudo apt remove maxeco` |
-| Fedora, Nobara | `maxeco-1.2.1-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.2.1-1.x86_64.rpm` | `sudo dnf remove maxeco` |
-| openSUSE | `maxeco-1.2.1-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.2.1-1.x86_64.rpm` | `sudo zypper remove maxeco` |
-| Bazzite, Silverblue, Kinoite | `maxeco-1.2.1-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.2.1-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
+| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.4.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.4.0-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
+| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.4.0-1_amd64.deb` | `sudo apt install ./maxeco_1.4.0-1_amd64.deb` | `sudo apt remove maxeco` |
+| Fedora, Nobara | `maxeco-1.4.0-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.4.0-1.x86_64.rpm` | `sudo dnf remove maxeco` |
+| openSUSE | `maxeco-1.4.0-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.4.0-1.x86_64.rpm` | `sudo zypper remove maxeco` |
+| Bazzite, Silverblue, Kinoite | `maxeco-1.4.0-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.4.0-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
 
-O `SHA256SUMS` da mesma release tem o checksum de cada arquivo. Remover o pacote volta pro Normal antes.
+O `SHA256SUMS` da mesma release tem o checksum de cada arquivo. Remover o pacote volta pro 0 % antes.
 
 Da fonte (qualquer distro, é também como os pacotes são feitos):
 
@@ -126,22 +132,22 @@ Depois abra o **MaxEco** pelo menu de aplicativos.
 
 ```
 bandeja (maxeco, usuário)
-  Eco     systemctl start maxeco-level@eco.service ─┐  os dois puxam antes o maxeco.service
-  MaxEco  systemctl start maxeco-level@max.service ─┘    ExecStart = maxeco-helper save
-  Normal  systemctl stop maxeco.service                  ExecStop  = maxeco-helper off
+  1 a 100 %  systemctl start maxeco-level@N.service   puxa antes o maxeco.service
+                                                        ExecStart = maxeco-helper save
+  0 %        systemctl stop maxeco.service              ExecStop  = maxeco-helper off
 
-maxeco-level@eco.service / @max.service (root, oneshot)
-  ExecStart = maxeco-helper level eco / level max
+maxeco-level@N.service (root, oneshot)
+  ExecStart = maxeco-helper level N
 ```
 
-O `/usr/share/polkit-1/rules.d/50-maxeco.rules` deixa quem está sentado na máquina iniciar o `maxeco-level@eco.service` e o `maxeco-level@max.service` e iniciar e parar o `maxeco.service`, e nada além disso, sem senha. O helper guarda o nível atual em `/run/maxeco/level`, e o `maxeco-resume.service` reaplica esse nível depois de uma suspensão, porque os drivers de vídeo esquecem as travas de clock enquanto a placa fica desligada.
+O `/usr/share/polkit-1/rules.d/50-maxeco.rules` deixa quem está sentado na máquina iniciar do `maxeco-level@1.service` ao `maxeco-level@100.service` e iniciar e parar o `maxeco.service`, e nada além disso, sem senha. O menu usa passos de 10 %, mas qualquer porcentagem inteira funciona na mão, por exemplo `systemctl start maxeco-level@35.service`. O helper guarda o nível atual em `/run/maxeco/level`, e o `maxeco-resume.service` reaplica esse nível depois de uma suspensão, porque os drivers de vídeo esquecem as travas de clock enquanto a placa fica desligada.
 
-Se outra ferramenta também ajusta a GPU ou as fans (um serviço de overclock, um painel de fans), ela não pode brigar com o MaxEco. Em `contrib/max-desempenho/` estão os drop-ins usados com o max-desempenho e o PC Panel. O painel de fans fica pausado enquanto o Eco ou o MaxEco estiver ligado, e os dois rodam de novo quando volta pro Normal.
+Se outra ferramenta também ajusta a GPU ou as fans (um serviço de overclock, um painel de fans), ela não pode brigar com o MaxEco. Em `contrib/max-desempenho/` estão os drop-ins usados com o max-desempenho e o PC Panel. O painel de fans fica pausado enquanto um nível estiver ligado, e os dois rodam de novo quando volta pro 0 %.
 
 ## Testes
 
 ```sh
-tests/t_helper.sh                                          # helper contra um sysfs falso (processador, vídeo, chips de fan), nos dois níveis
+tests/t_helper.sh                                          # helper contra um sysfs falso (processador, vídeo, chips de fan), em vários níveis
 dbus-run-session -- python3 -I tests/t_tray.py build/maxeco  # bandeja num barramento privado, com bandeja, systemctl e kscreen-doctor falsos
 tests/t_install.sh                                         # install.sh com curl, sudo e gerenciadores de pacote falsos, depois do packaging/build.sh
 ```

@@ -51,7 +51,7 @@ install: all
 	done
 	install -Dm644 data/50-maxeco.rules $(DESTDIR)$(DATADIR)/polkit-1/rules.d/50-maxeco.rules
 	install -Dm644 data/maxeco.desktop $(DESTDIR)$(DATADIR)/applications/maxeco.desktop
-	for i in maxeco maxeco-tray-normal maxeco-tray-eco maxeco-tray-max; do \
+	for i in maxeco $(foreach p,0 10 20 30 40 50 60 70 80 90 100,maxeco-tray-$(p)); do \
 	  install -Dm644 data/icons/$$i.svg $(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/$$i.svg; \
 	done
 	install -Dm644 LICENSE $(DESTDIR)$(DATADIR)/licenses/maxeco/LICENSE

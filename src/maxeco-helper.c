@@ -1,31 +1,39 @@
 /* maxeco-helper: applies and undoes the MaxEco levels. Runs as root from
  * maxeco.service, maxeco-level@.service and maxeco-resume.service.
  *
- *   maxeco-helper save         save the current settings once (Normal)
- *   maxeco-helper level eco    apply Eco (saves first when nothing is saved)
- *   maxeco-helper level max    apply MaxEco
- *   maxeco-helper off          put back exactly what was saved
+ *   maxeco-helper save         save the current settings once (0 %, Normal)
+ *   maxeco-helper level N      apply N % (1 to 100), saving first when nothing is saved
+ *   maxeco-helper level eco    same as 50 (MaxEco 1.3 and older)
+ *   maxeco-helper level max    same as 100
+ *   maxeco-helper off          put back exactly what was saved (0 %)
  *   maxeco-helper resume       apply the current level again after a suspend
  *   maxeco-helper status       print the level and the saved settings
- *   maxeco-helper on           same as "level max" (MaxEco 1.1 and older)
+ *   maxeco-helper on           same as "level 100" (MaxEco 1.1 and older)
  *
- *                  Eco                            MaxEco
- *   CPU            powersave, EPP balance_power,  powersave, EPP power,
- *                  max frequency 60 %             max frequency = lowest
- *   AMD GPU        power cap 60 % of default;     performance level low
- *                  "low" on cards with no screen
- *   NVIDIA GPU     power limit 60 % of default,   power limit at its minimum,
- *                  clocks up to 60 % (graphics)   clocks locked at their
- *                  and 75 % (memory)              lowest values
+ * N % is how far each limit goes from where it was (0 %) to the lowest the
+ * hardware accepts (100 %):
+ *
+ *   CPU            governor powersave (schedutil below 100 % on drivers that
+ *                  have no energy preference), energy preference
+ *                  balance_performance up to 33 %, balance_power up to 66 %,
+ *                  power above; highest frequency N % of the way from the
+ *                  highest to the lowest one
+ *   AMD GPU        power cap N % of the way from its default to its minimum;
+ *                  performance level low at 100 %, and from 1 % on cards with
+ *                  no screen and no power cap (an unused integrated GPU)
+ *   NVIDIA GPU     power limit N % of the way from its default to its minimum,
+ *                  graphics and memory clocks capped N % of the way down (to
+ *                  the next step the card has, never further); at 100 % all
+ *                  of them sit at their lowest values
  *   board fans     the motherboard fans (nct67xx) follow a quiet curve kept in
- *                  the chip, in both levels
- *   NVIDIA fans    left as they were in both levels. A fixed low speed is not
- *                  safe (on an RTX 3060 Ti 30 %, the lowest NVML reports, does
- *                  not spin the fans at all) and the card's automatic curve can
- *                  be louder than what the user had.
+ *                  the chip, at every level from 1 %
+ *   NVIDIA fans    left as they were. A fixed low speed is not safe (on an
+ *                  RTX 3060 Ti 30 %, the lowest NVML reports, does not spin the
+ *                  fans at all) and the card's automatic curve can be louder
+ *                  than what the user had.
  *
- * Eco never raises a limit: when a setting already was below the Eco value,
- * it stays where it was. Everything that is changed is first written to
+ * A level never raises a limit: when a setting already was below the level's
+ * value, it stays where it was. Everything that is changed is first written to
  * /run/maxeco/state, so "off" restores the previous values and a reboot
  * always starts clean. The current level is in /run/maxeco/level.
  */
@@ -55,13 +63,15 @@ static const char *rundir = "/run/maxeco";
 static int no_nvml;
 static int failures;
 
-enum { L_ECO, L_MAX, NLEVELS };
-static const char *const level_names[NLEVELS] = {"eco", "max"};
-/* Eco limits, in percent of what the hardware can do */
-#define ECO_CPU_PCT 60      /* of the highest CPU frequency */
-#define ECO_GPU_PCT 60      /* of the highest NVIDIA graphics clock */
-#define ECO_MEM_PCT 75      /* of the highest NVIDIA memory clock */
-#define ECO_POWER_PCT 60    /* of the default power limit (NVIDIA, AMD) */
+/* the level in percent: 1 to 100 (0 = Normal, nothing changed) */
+#define LEVEL_ECO 50  /* "eco" of MaxEco 1.3 and older */
+#define LEVEL_MAX 100
+
+/* N % of the way from top down to bottom */
+static long toward(long top, long bottom, int pct)
+{
+    return top - (top - bottom) * pct / 100;
+}
 
 struct item { char path[256]; char value[128]; };
 static struct item items[MAX_ITEMS];
@@ -121,20 +131,21 @@ static int join3(char *out, size_t cap, const char *a, const char *b, const char
 /* One setting: the value for each level ("" = the saved original). Fan
  * channels are written as a group (grp > 0); "steady" marks the entries that
  * stay in place once the curve runs, used to skip a group already set. */
-struct change { char path[256]; char val[NLEVELS][128]; int grp, steady; };
+struct change { char path[256]; char val[128]; int grp, steady; };
 static struct change plan[MAX_ITEMS];
 static int nplan;
 
-static int plan_add(const char *path, const char *eco, const char *max)
+/* Every setting any level may change is added at every level, so the saved
+ * state always lists the same files; val "" = keep the saved original. */
+static int plan_add(const char *path, const char *val)
 {
     char cur[128];
-    if (nplan >= MAX_ITEMS || strlen(path) >= sizeof plan[0].path || strlen(eco) >= sizeof plan[0].val[0] ||
-        strlen(max) >= sizeof plan[0].val[0] || access(path, W_OK) != 0 || read_value(path, cur, sizeof cur) < 0)
+    if (nplan >= MAX_ITEMS || strlen(path) >= sizeof plan[0].path || strlen(val) >= sizeof plan[0].val ||
+        access(path, W_OK) != 0 || read_value(path, cur, sizeof cur) < 0)
         return -1;
     struct change *c = &plan[nplan++];
     snprintf(c->path, sizeof c->path, "%s", path);
-    snprintf(c->val[L_ECO], sizeof c->val[0], "%s", eco);
-    snprintf(c->val[L_MAX], sizeof c->val[0], "%s", max);
+    snprintf(c->val, sizeof c->val, "%s", val);
     c->grp = c->steady = 0;
     return 0;
 }
@@ -181,6 +192,7 @@ static int card_filter(const struct dirent *d)
 }
 
 static void plan_fans(void);
+static int level_pct; /* the level being planned */
 
 /* true when one of the card's connectors has a screen plugged in */
 static int card_has_screen(const char *drm, const char *card)
@@ -226,13 +238,15 @@ static void plan_amd(const char *drm, const char *card)
         read_value(path, val, sizeof val) < 0 || strcmp(val, "0x1002") != 0)
         return;
     amd_cap_dir(dev, hw, sizeof hw);
-    /* Eco keeps the card free to clock up, but a card with no screen and no
-     * power cap (an unused integrated GPU) can stay at its lowest level */
+    /* below 100 % the card stays free to clock up, but a card with no screen
+     * and no power cap (an unused integrated GPU) can stay at its lowest level */
     int idle = !hw[0] && !card_has_screen(drm, card);
     if (snprintf(path, sizeof path, "%s/power_dpm_force_performance_level", dev) < (int)sizeof path)
-        plan_add(path, idle ? "low" : "", "low");
+        plan_add(path, level_pct >= LEVEL_MAX || idle ? "low" : "");
     if (!hw[0]) return;
-    /* power cap in microwatts: 60 % of the default, never above the current */
+    /* power cap in microwatts: N % of the way from the default to the
+     * minimum (half the default when the card tells no minimum), never above
+     * the current one */
     long def, lo, hi, cur, want;
     if (snprintf(path, sizeof path, "%s/power1_cap_default", hw) >= (int)sizeof path || (def = read_long(path)) <= 0)
         return;
@@ -241,53 +255,78 @@ static void plan_amd(const char *drm, const char *card)
     if (snprintf(path, sizeof path, "%s/power1_cap", hw) >= (int)sizeof path || base_value(path, val, sizeof val) < 0)
         return;
     cur = strtol(val, NULL, 10);
-    want = def / 100 * ECO_POWER_PCT;
+    want = toward(def, lo > 0 && lo < def ? lo : def / 2, level_pct);
     if (lo > 0 && want < lo) want = lo;
     if (hi > 0 && want > hi) want = hi;
     if (cur > 0 && want > cur) want = cur;
     snprintf(val, sizeof val, "%ld", want);
-    plan_add(path, val, val);
+    plan_add(path, val);
 }
 
-/* Builds the list in the order it must be applied (and restored):
- * governor before EPP, then the frequency limit. */
-static void build_plan(void)
+/* energy preferences from the most to the least eager */
+static int epp_rank(const char *v)
+{
+    static const char *const order[] = {"performance", "balance_performance", "balance_power", "power"};
+    for (int i = 0; i < 4; i++)
+        if (strcmp(v, order[i]) == 0) return i;
+    return 1; /* "default" and anything unknown: about balance_performance */
+}
+
+/* Builds the list for level pct, in the order it must be applied (and
+ * restored): governor before EPP, then the frequency limit. */
+static void build_plan(int pct)
 {
     char base[256], path[300], val[256];
     struct dirent **pol = NULL;
     nplan = 0;
+    level_pct = pct;
     if (sys_path(base, sizeof base, "/sys/devices/system/cpu/cpufreq") < 0) return;
     int np = scandir(base, &pol, policy_filter, versionsort);
     if (np < 0) np = 0;
 
     for (int i = 0; i < np; i++) {
-        if (join3(path, sizeof path, base, pol[i]->d_name, "scaling_available_governors") == 0 &&
-            read_value(path, val, sizeof val) == 0 && has_word(val, "powersave") &&
-            join3(path, sizeof path, base, pol[i]->d_name, "scaling_governor") == 0)
-            plan_add(path, "powersave", "powersave");
+        /* With an energy preference (amd-pstate, intel_pstate active) the
+         * powersave governor still clocks up on demand. Without one
+         * (acpi-cpufreq, passive modes) powersave pins the lowest clock, so
+         * below 100 % schedutil is used there. */
+        char gov[256], epp[300];
+        int has_epp = join3(epp, sizeof epp, base, pol[i]->d_name, "energy_performance_preference") == 0 &&
+                      access(epp, F_OK) == 0;
+        if (join3(path, sizeof path, base, pol[i]->d_name, "scaling_available_governors") != 0 ||
+            read_value(path, gov, sizeof gov) != 0 ||
+            join3(path, sizeof path, base, pol[i]->d_name, "scaling_governor") != 0)
+            continue;
+        const char *want = "";
+        if (has_word(gov, "powersave") && (has_epp || level_pct >= LEVEL_MAX))
+            want = "powersave";
+        else if (has_word(gov, "schedutil") && base_value(path, val, sizeof val) == 0 && strcmp(val, "performance") == 0)
+            want = "schedutil"; /* performance would sit at the cap all the time */
+        if (has_word(gov, "powersave") || has_word(gov, "schedutil")) plan_add(path, want);
     }
     for (int i = 0; i < np; i++) {
         /* with the performance governor the kernel lists only "performance"
          * as available, so the others can not be checked before the switch */
-        if (join3(path, sizeof path, base, pol[i]->d_name, "energy_performance_preference") == 0)
-            plan_add(path, "balance_power", "power");
+        static const char *const epp_for[] = {"balance_performance", "balance_power", "power"};
+        const char *want = epp_for[level_pct <= 33 ? 0 : level_pct <= 66 ? 1 : 2];
+        if (join3(path, sizeof path, base, pol[i]->d_name, "energy_performance_preference") != 0) continue;
+        if (base_value(path, val, sizeof val) == 0 && epp_rank(val) >= epp_rank(want)) want = ""; /* already as low */
+        plan_add(path, want);
     }
     /* Turbo/boost is left alone: the frequency limit below already keeps the
      * CPU under its turbo clocks, and power-profiles-daemon writes the
      * per-core boost files itself; a global boost=0 makes those writes fail. */
     for (int i = 0; i < np; i++) {
         long lo = -1, hi = -1, was = -1;
-        char eco[32], max[32];
+        char want[32];
         if (join3(path, sizeof path, base, pol[i]->d_name, "cpuinfo_min_freq") == 0) lo = read_long(path);
         if (join3(path, sizeof path, base, pol[i]->d_name, "cpuinfo_max_freq") == 0) hi = read_long(path);
         if (lo <= 0 || join3(path, sizeof path, base, pol[i]->d_name, "scaling_max_freq") != 0) continue;
         if (base_value(path, val, sizeof val) == 0) was = strtol(val, NULL, 10);
-        long e = hi > 0 ? hi * ECO_CPU_PCT / 100 : -1;
-        if (e >= 0 && e < lo) e = lo;
-        if (e >= 0 && was > 0 && was < e) e = was;
-        snprintf(eco, sizeof eco, "%ld", e);
-        snprintf(max, sizeof max, "%ld", lo);
-        plan_add(path, e >= 0 ? eco : "", max);
+        long e = hi > lo ? toward(hi, lo, level_pct) : lo;
+        if (e < lo) e = lo;
+        if (was > 0 && was < e) e = was;
+        snprintf(want, sizeof want, "%ld", e);
+        plan_add(path, want);
     }
     for (int i = 0; i < np; i++) free(pol[i]);
     free(pol);
@@ -374,10 +413,10 @@ static void plan_fans(void)
                 snprintf(eco[3 + 2 * k], sizeof eco[0], "%d", eco_curve[k].temp_c * 1000);
                 snprintf(eco[4 + 2 * k], sizeof eco[0], "%d", (eco_curve[k].pct * 255 + 50) / 100);
             }
-            /* the same quiet curve in both levels */
+            /* the same quiet curve at every level */
             int first = nplan;
-            for (int k = 0; k < 13; k++) plan_add(files[k], eco[k], eco[k]);
-            plan_add(files[0], "5", "5"); /* 5 = Smart Fan IV, the curve runs inside the chip */
+            for (int k = 0; k < 13; k++) plan_add(files[k], eco[k]);
+            plan_add(files[0], "5"); /* 5 = Smart Fan IV, the curve runs inside the chip */
             if (nplan != first + 14) { /* a file went away: do not write half a channel */
                 nplan = first;
                 continue;
@@ -510,15 +549,17 @@ static unsigned min_of(const unsigned *v, unsigned n)
     return m;
 }
 
-/* the highest value that is at most pct % of the highest one (at least the lowest) */
-static unsigned pct_of(const unsigned *v, unsigned n, unsigned pct)
+/* The clock pct % of the way from the highest to the lowest one, rounded up
+ * to the next clock the card has, so a level never cuts more than it says. */
+static unsigned clock_toward(const unsigned *v, unsigned n, int pct)
 {
-    unsigned hi = 0, best = min_of(v, n);
+    unsigned hi = 0, lo = min_of(v, n), best = 0;
     for (unsigned i = 0; i < n; i++)
         if (v[i] > hi) hi = v[i];
+    long target = toward(hi, lo, pct);
     for (unsigned i = 0; i < n; i++)
-        if (v[i] > best && (unsigned long)v[i] * 100 <= (unsigned long)hi * pct) best = v[i];
-    return best;
+        if (v[i] && (long)v[i] >= target && (!best || v[i] < best)) best = v[i];
+    return best ? best : hi;
 }
 
 static void nv_save(void)
@@ -554,7 +595,7 @@ static void nv_fans_back(unsigned i, nvdev d, int quiet)
     }
 }
 
-static void nv_level(int level)
+static void nv_level(int pct)
 {
     for (unsigned i = 0; i < nv_count(); i++) {
         nvdev d;
@@ -562,8 +603,9 @@ static void nv_level(int level)
         if (nv.handle(i, &d) != 0) continue;
         if (nv.pl_range(d, &lo, &hi) == 0 && lo) {
             unsigned want = lo;
-            if (level == L_ECO) {
-                if (nv.pl_default && nv.pl_default(d, &def) == 0 && def) want = def / 100 * ECO_POWER_PCT;
+            if (pct < LEVEL_MAX) {
+                if (!(nv.pl_default && nv.pl_default(d, &def) == 0 && def)) def = hi;
+                if (def > lo) want = (unsigned)toward(def, lo, pct);
                 if (want < lo) want = lo;
                 if (hi && want > hi) want = hi;
                 if (nv_saved[i] && nv_saved_mw[i] >= lo && nv_saved_mw[i] < want) want = nv_saved_mw[i];
@@ -572,12 +614,12 @@ static void nv_level(int level)
             printf("nvidia gpu%u: power limit %u W\n", i, want / 1000);
         }
         if (nv.mem_clocks(d, &nm, mem) == 0 && nm) {
-            unsigned mlo = min_of(mem, nm), mhi = level == L_ECO ? pct_of(mem, nm, ECO_MEM_PCT) : mlo;
+            unsigned mlo = min_of(mem, nm), mhi = pct < LEVEL_MAX ? clock_toward(mem, nm, pct) : mlo;
             nv_check("memory clock lock", i, nv.lock_mem(d, mlo, mhi));
             if (nv.gr_clocks(d, mhi, &ng, gr) == 0 && ng) {
-                unsigned glo = min_of(gr, ng), ghi = level == L_ECO ? pct_of(gr, ng, ECO_GPU_PCT) : glo;
+                unsigned glo = min_of(gr, ng), ghi = pct < LEVEL_MAX ? clock_toward(gr, ng, pct) : glo;
                 nv_check("graphics clock lock", i, nv.lock_gr(d, glo, ghi));
-                if (level == L_ECO)
+                if (pct < LEVEL_MAX)
                     printf("nvidia gpu%u: graphics clock %u to %u MHz, memory %u to %u MHz\n", i, glo, ghi, mlo, mhi);
                 else
                     printf("nvidia gpu%u: clocks locked at %u MHz graphics, %u MHz memory\n", i, glo, mlo);
@@ -585,7 +627,7 @@ static void nv_level(int level)
         }
         /* the fans stay as the user had them (put back in case something
          * changed them, e.g. an older MaxEco that used the automatic curve);
-         * both levels draw less than Normal, so they are enough */
+         * every level draws less than Normal, so they are enough */
         unsigned nf = 0;
         if (nv.fan_count && nv.fan_count(d, &nf) == 0 && nf) {
             nv_fans_back(i, d, 1);
@@ -682,11 +724,23 @@ static int load_state(void)
 }
 
 /* --------------------------------------------------------------- level */
+/* "50", or the names of MaxEco 1.3 and older; -1 when it is none of them */
+static int parse_level(const char *v)
+{
+    char *end;
+    if (strcmp(v, "eco") == 0) return LEVEL_ECO;
+    if (strcmp(v, "max") == 0) return LEVEL_MAX;
+    if (*v < '0' || *v > '9' || strlen(v) > 3) return -1;
+    long n = strtol(v, &end, 10);
+    return *end || n < 1 || n > 100 ? -1 : (int)n;
+}
+
 static int read_level(void)
 {
     char v[16];
-    if (read_value(level_path, v, sizeof v) == 0 && strcmp(v, "eco") == 0) return L_ECO;
-    return L_MAX; /* MaxEco 1.1 saved no level and had only this one */
+    int n;
+    if (read_value(level_path, v, sizeof v) == 0 && (n = parse_level(v)) > 0) return n;
+    return LEVEL_MAX; /* MaxEco 1.1 saved no level and had only this one */
 }
 
 static void write_level(int level)
@@ -696,17 +750,17 @@ static void write_level(int level)
     FILE *f = fopen(tmp, "we");
     if (!f) return;
     fchmod(fileno(f), 0644);
-    fprintf(f, "%s\n", level_names[level]);
+    fprintf(f, "%d\n", level);
     if (fclose(f) != 0 || rename(tmp, level_path) != 0) unlink(tmp);
 }
 
 /* ------------------------------------------------------------ commands */
 /* fan channel already running the curve of this level: nothing to write */
-static int group_in_place(int from, int to, int level)
+static int group_in_place(int from, int to)
 {
     for (int i = from; i < to; i++) {
         char cur[128];
-        if (plan[i].steady && (read_value(plan[i].path, cur, sizeof cur) < 0 || strcmp(cur, plan[i].val[level]) != 0))
+        if (plan[i].steady && (read_value(plan[i].path, cur, sizeof cur) < 0 || strcmp(cur, plan[i].val) != 0))
             return 0;
     }
     return 1;
@@ -726,14 +780,14 @@ static void apply_plan(int level)
                 i = end;
                 continue;
             }
-            if (group_in_place(i, end, level)) {
+            if (group_in_place(i, end)) {
                 same += end - i;
                 i = end;
                 continue;
             }
         }
         for (; i < end; i++) {
-            const char *orig = saved_value(plan[i].path), *want = plan[i].val[level][0] ? plan[i].val[level] : orig;
+            const char *orig = saved_value(plan[i].path), *want = plan[i].val[0] ? plan[i].val : orig;
             char cur[128];
             if (!orig) continue; /* only what "off" can put back */
             if (!plan[i].grp && read_value(plan[i].path, cur, sizeof cur) == 0 && strcmp(cur, want) == 0) {
@@ -747,8 +801,7 @@ static void apply_plan(int level)
             }
         }
     }
-    printf("%s settings applied: %d, already set: %d, failed: %d\n", level == L_ECO ? "Eco" : "MaxEco", ok, same,
-           bad);
+    printf("%d %% settings applied: %d, already set: %d, failed: %d\n", level, ok, same, bad);
 }
 
 static int cmd_save(void)
@@ -758,7 +811,7 @@ static int cmd_save(void)
         return 0;
     }
     nitems = 0;
-    build_plan();
+    build_plan(LEVEL_MAX); /* every level plans the same files */
     int have_nv = nv_open();
     if (have_nv) nv_save();
     int r = save_state();
@@ -775,7 +828,7 @@ static int cmd_level(int level)
         printf("cannot read %s\n", state_path);
         return 1;
     }
-    build_plan(); /* with the saved values as the originals */
+    build_plan(level); /* with the saved values as the originals */
     apply_plan(level);
     check_fans();
     if (nv_open()) {
@@ -783,7 +836,7 @@ static int cmd_level(int level)
         nv_close();
     }
     write_level(level);
-    printf("level: %s\n", level == L_ECO ? "Eco" : "MaxEco");
+    printf("level: %d %%\n", level);
     return 0;
 }
 
@@ -817,10 +870,10 @@ static int cmd_status(void)
 {
     FILE *f = fopen(state_path, "re");
     if (!f) {
-        printf("level: Normal\n");
+        printf("level: 0 %% (Normal)\n");
         return 0;
     }
-    printf("level: %s\nsaved settings:\n", read_level() == L_ECO ? "Eco" : "MaxEco");
+    printf("level: %d %%\nsaved settings:\n", read_level());
     char line[512];
     while (fgets(line, sizeof line, f))
         if (line[0] != '#') fputs(line, stdout);
@@ -849,13 +902,11 @@ int main(int argc, char **argv)
         if (fd >= 0) flock(fd, LOCK_EX);
     }
     if (strcmp(cmd, "save") == 0) return cmd_save();
-    if (strcmp(cmd, "level") == 0 && argc == 3)
-        for (int l = 0; l < NLEVELS; l++)
-            if (strcmp(arg, level_names[l]) == 0) return cmd_level(l);
-    if (strcmp(cmd, "on") == 0) return cmd_level(L_MAX);
+    if (strcmp(cmd, "level") == 0 && argc == 3 && parse_level(arg) > 0) return cmd_level(parse_level(arg));
+    if (strcmp(cmd, "on") == 0) return cmd_level(LEVEL_MAX);
     if (strcmp(cmd, "resume") == 0) return state_exists() ? cmd_level(read_level()) : 0;
     if (strcmp(cmd, "off") == 0) return cmd_off();
     if (strcmp(cmd, "status") == 0) return cmd_status();
-    fprintf(stderr, "usage: maxeco-helper save | level eco|max | off | resume | status\n");
+    fprintf(stderr, "usage: maxeco-helper save | level 1..100 | off | resume | status\n");
     return 2;
 }

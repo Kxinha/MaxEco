@@ -22,7 +22,7 @@ VERSION=$(sed -n 's/^#define MAXECO_VERSION "\(.*\)"$/\1/p' "$TOP/src/maxeco.c")
 REL=1
 URL="https://github.com/Kxinha/MaxEco"
 PACKAGER="gabrielmf1998 <110578985+gabrielmf1998@users.noreply.github.com>"
-SUMMARY="Tray slider with three power levels (Normal, Eco, MaxEco) for the CPU, GPUs and fans"
+SUMMARY="Tray slider from 0% to 100% power saving for the CPU, GPUs and fans"
 DIST="$TOP/dist"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
@@ -152,10 +152,10 @@ Maintainer: $PACKAGER
 Installed-Size: $size
 Homepage: $URL
 Description: $SUMMARY
- A three step slider in the system tray. Normal runs everything as usual,
- Eco cuts the power of the CPU and the graphics cards while games stay
- playable, and MaxEco puts them at the lowest power the hardware allows.
- Going back to Normal puts everything back exactly as it was.
+ A power saving slider in the system tray, from 0% (off, everything as
+ usual) to 100% (the CPU and the graphics cards at the lowest power the
+ hardware allows), in steps of 10%. Going back to 0% puts everything back
+ exactly as it was.
  .
  The tray program is freestanding C (about 64 KB of memory, no CPU while
  idle). A small root helper, started through systemd and allowed by a

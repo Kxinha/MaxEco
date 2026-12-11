@@ -1,14 +1,14 @@
 /* MaxEco tray icon.
  *
  * A StatusNotifierItem (the tray protocol of KDE Plasma, and of GNOME with
- * the AppIndicator extension) whose menu picks one of three levels, like a
- * slider: Normal, Eco and MaxEco. The mouse wheel over the icon moves
- * between them too. Eco starts maxeco-level@eco.service, MaxEco
- * maxeco-level@max.service (both pull in maxeco.service, which saves the
- * settings first) and Normal stops maxeco.service, which puts everything
- * back. Screens are only touched when "60 Hz Screens in MaxEco" is checked:
- * on KDE Plasma every screen faster than 60 Hz then goes to 60 Hz while
- * MaxEco is on (through kscreen-doctor).
+ * the AppIndicator extension) whose menu picks a level like a slider, from
+ * 0 % (off, everything as it was) to 100 % (the lowest power the hardware
+ * accepts), in steps of 10 %. The mouse wheel over the icon moves between
+ * them too. N % starts maxeco-level@N.service (it pulls in maxeco.service,
+ * which saves the settings first) and 0 % stops maxeco.service, which puts
+ * everything back. Screens are only touched when "60 Hz Screens at 100 %" is
+ * checked: on KDE Plasma every screen faster than 60 Hz then goes to 60 Hz
+ * while 100 % is on (through kscreen-doctor).
  *
  * Check for Updates runs update.sh, which downloads, checks and installs the
  * new release; once a day the same script looks on its own.
@@ -19,7 +19,7 @@
 #include "rt.h"
 #include "dbus.h"
 
-#define MAXECO_VERSION "1.3.0"
+#define MAXECO_VERSION "1.4.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define STATE_FILE_DEFAULT "/run/maxeco/state"
@@ -28,10 +28,16 @@
 #define UPDATE_DEFAULT "/usr/lib/maxeco/update.sh"
 #define KSCREEN_DEFAULT "/usr/bin/kscreen-doctor"
 
-enum { ID_ROOT, ID_NORMAL, ID_ECO, ID_MAX, ID_SEP1, ID_HZ, ID_AUTO, ID_DAILY, ID_SEP2, ID_UPDATE, ID_QUIT, ID_LAST = ID_QUIT };
-enum { LV_NORMAL, LV_ECO, LV_MAX };
-static const char *const level_label[] = {"Normal", "Eco", "MaxEco"};
-static const char *const level_word[] = {"normal", "eco", "max"};
+/* the levels are percentages: 0 = Normal (off), 100 = the lowest power */
+#define LV_NORMAL 0
+#define LV_ECO 50 /* "eco" of MaxEco 1.3 and older */
+#define LV_MAX 100
+#define LV_STEP 10
+#define NSTEPS (LV_MAX / LV_STEP + 1)
+enum { ID_ROOT, ID_L0, ID_L100 = ID_L0 + NSTEPS - 1, ID_SEP1, ID_HZ, ID_AUTO, ID_DAILY, ID_SEP2, ID_UPDATE, ID_QUIT,
+       ID_LAST = ID_QUIT };
+static const char *const level_label[NSTEPS] = {"0% Off", "10%", "20%", "30%", "40%", "50%",
+                                                "60%", "70%", "80%", "90%", "100% Max"};
 
 static struct db_conn sess;
 static unsigned char rep_buf[8192], sig_buf[1024];
@@ -101,12 +107,27 @@ static int write_file(const char *path, const char *text)
     return 0;
 }
 
+static int read_int(const char **p);
+
+/* "50", or the words of MaxEco 1.3 and older ("on" = 1.1); -1 when none */
+static int parse_level(const char *b)
+{
+    if (rt_startswith(b, "eco")) return LV_ECO;
+    if (rt_startswith(b, "max") || rt_startswith(b, "on")) return LV_MAX;
+    if (rt_startswith(b, "normal")) return LV_NORMAL;
+    const char *p = b;
+    int v = read_int(&p);
+    if (v < 0 || v > LV_MAX || p - b > 3 || (*p && *p != '\n')) return -1;
+    return v;
+}
+
 /* the level in use: from the root helper's files */
 static int actual_level(void)
 {
     char b[8];
+    int v;
     if (!rt_exists(STATE_FILE)) return LV_NORMAL;
-    if (read_small(LEVEL_FILE, b, sizeof b) >= 3 && b[0] == 'e' && b[1] == 'c' && b[2] == 'o') return LV_ECO;
+    if (read_small(LEVEL_FILE, b, sizeof b) > 0 && (v = parse_level(b)) > 0) return v;
     return LV_MAX; /* saved settings without a level: MaxEco 1.1 */
 }
 
@@ -114,9 +135,8 @@ static int actual_level(void)
 static int saved_level(void)
 {
     char b[8];
-    int n = read_small(p_state, b, sizeof b);
-    if (n >= 3 && b[0] == 'e' && b[1] == 'c' && b[2] == 'o') return LV_ECO;
-    if (n >= 2 && ((b[0] == 'm' && b[1] == 'a') || (b[0] == 'o' && b[1] == 'n'))) return LV_MAX; /* "on" = 1.1 */
+    int v;
+    if (read_small(p_state, b, sizeof b) > 0 && (v = parse_level(b)) >= 0) return v;
     return LV_NORMAL;
 }
 
@@ -126,7 +146,7 @@ static void save_level(int l)
     struct rt_sb s;
     if (!*p_state) return;
     sb_init(&s, text, sizeof text);
-    sb_add(&s, level_word[l]), sb_add(&s, "\n");
+    sb_num(&s, (unsigned long)l), sb_add(&s, "\n");
     mkdir_p(p_cfg_maxeco);
     write_file(p_state, text);
 }
@@ -387,7 +407,7 @@ static int closest_mode(const struct output *o, const struct mode *size, int rat
 
 /* While a screen is changed and the tray does not start with the session, a
  * small autostart entry puts the screens back at the next login, in case the
- * PC was turned off in MaxEco. */
+ * PC was turned off at 100 %. */
 static void display_login_entry(void)
 {
     if (!*p_auto_display) return;
@@ -492,28 +512,48 @@ static int display_restore(void)
 }
 
 /* ------------------------------------------------------------- signals */
-/* screens follow the level: 60 Hz only in MaxEco with the option checked */
+/* screens follow the level: 60 Hz only at 100 % with the option checked */
 static void screens_for_level(void)
 {
     if (level == LV_MAX && hz60) display_eco();
     else display_restore();
 }
 
+/* the icon fills up with the level, one icon per 10 % step (a level set by
+ * hand in between shows the step under it) */
+static int icon_step(void) { return want / LV_STEP * LV_STEP; }
+
 /* the icon and the menu show the level asked for, so the wheel feels instant */
 static const char *icon_name(void)
 {
-    return want == LV_MAX ? "maxeco-tray-max" : want == LV_ECO ? "maxeco-tray-eco" : "maxeco-tray-normal";
+    static const char *const names[NSTEPS] = {
+        "maxeco-tray-0", "maxeco-tray-10", "maxeco-tray-20", "maxeco-tray-30", "maxeco-tray-40", "maxeco-tray-50",
+        "maxeco-tray-60", "maxeco-tray-70", "maxeco-tray-80", "maxeco-tray-90", "maxeco-tray-100"};
+    return names[icon_step() / LV_STEP];
 }
 
 static const char *tooltip_text(void)
 {
-    if (busy || want != level)
-        return want == LV_MAX ? "Switching to MaxEco" : want == LV_ECO ? "Switching to Eco" : "Switching to Normal";
-    if (level == LV_ECO) return "Eco. CPU and GPU use less power and games still run, quiet fans.\nThe mouse wheel here changes the level.";
-    if (level == LV_MAX)
-        return hz60 ? "MaxEco. CPU and GPU at their lowest power, quiet fans, screens at 60 Hz.\nThe mouse wheel here changes the level."
-                    : "MaxEco. CPU and GPU at their lowest power, quiet fans.\nThe mouse wheel here changes the level.";
-    return "Normal. Everything runs as usual.\nThe mouse wheel here changes the level.";
+    static char t[256];
+    struct rt_sb s;
+    sb_init(&s, t, sizeof t);
+    if (busy || want != level) {
+        sb_add(&s, "Switching to "), sb_num(&s, (unsigned long)want), sb_add(&s, want ? "%" : "% (Off)");
+        return t;
+    }
+    if (level == LV_NORMAL) {
+        sb_add(&s, "0%, off. Everything runs as usual.");
+    } else if (level >= LV_MAX) {
+        sb_add(&s, hz60 ? "100%. CPU and GPU at their lowest power, quiet fans, screens at 60 Hz."
+                        : "100%. CPU and GPU at their lowest power, quiet fans.");
+    } else {
+        sb_num(&s, (unsigned long)level);
+        sb_add(&s, "%. CPU and GPU limits ");
+        sb_num(&s, (unsigned long)level);
+        sb_add(&s, "% of the way down to their lowest, quiet fans.");
+    }
+    sb_add(&s, "\nThe mouse wheel here changes the level.");
+    return t;
 }
 
 static void emit(const char *path, const char *iface, const char *member, const char *sig,
@@ -530,8 +570,8 @@ static void refresh_ui(void)
     dw_u32(&w, 0);
     emit(MENU_PATH, "com.canonical.dbusmenu", "LayoutUpdated", "ui", &w);
     /* NewIcon makes the panel load and draw the icon again, so only when it really changed */
-    static const char *shown_icon;
-    const char *icon = icon_name();
+    static int shown_icon = -1;
+    int icon = icon_step();
     if (icon != shown_icon) {
         shown_icon = icon;
         emit(SNI_PATH, "org.kde.StatusNotifierItem", "NewIcon", "", 0);
@@ -592,9 +632,13 @@ static void quit_now(void)
  * their level unit, which first starts maxeco.service (saves the settings) */
 static void start_level(int target)
 {
-    static const char *const unit[] = {"maxeco.service", "maxeco-level@eco.service", "maxeco-level@max.service"};
+    char unit[48];
+    struct rt_sb u;
     if (busy) return;
-    int pid = spawn_systemctl(target == LV_NORMAL ? "stop" : "start", unit[target]);
+    sb_init(&u, unit, sizeof unit);
+    if (target == LV_NORMAL) sb_add(&u, "maxeco.service");
+    else sb_add(&u, "maxeco-level@"), sb_num(&u, (unsigned long)target), sb_add(&u, ".service");
+    int pid = spawn_systemctl(target == LV_NORMAL ? "stop" : "start", unit);
     if (pid < 0) {
         notify("MaxEco", "Could not run systemctl.");
         want = level;
@@ -621,12 +665,16 @@ static void child_done(int ok)
     level = actual_level();
     int reached = ok && level == target;
     if (!reached) {
-        if (target == LV_NORMAL)
-            notify("MaxEco could not go back to Normal",
+        if (target == LV_NORMAL) {
+            notify("MaxEco could not go back to 0%",
                    "systemctl stop maxeco.service failed. Details in journalctl -u maxeco");
-        else
-            notify(target == LV_ECO ? "MaxEco could not switch to Eco" : "MaxEco could not switch to MaxEco",
-                   "systemctl start failed. Details in journalctl -u maxeco -u maxeco-level@*");
+        } else {
+            char t[48];
+            struct rt_sb b;
+            sb_init(&b, t, sizeof t);
+            sb_add(&b, "MaxEco could not switch to "), sb_num(&b, (unsigned long)target), sb_add(&b, "%");
+            notify(t, "systemctl start failed. Details in journalctl -u maxeco -u maxeco-level@*");
+        }
         want = level; /* do not keep trying */
     }
     if (want_quit) {
@@ -693,15 +741,16 @@ static void reap_children(void)
         }
 }
 
-/* one wheel notch (120) is one step: down goes toward MaxEco, up toward Normal */
+/* one wheel notch (120) is one 10 % step: down goes toward 100 %, up toward
+ * 0 %; a level set by hand in between moves to the next step */
 static void on_scroll(int delta)
 {
     if (!delta || want_quit) return;
     if ((delta > 0) != (scroll_acc > 0)) scroll_acc = 0;
     scroll_acc += delta;
     int t = want;
-    while (scroll_acc >= 120) t--, scroll_acc -= 120;
-    while (scroll_acc <= -120) t++, scroll_acc += 120;
+    while (scroll_acc >= 120) t = (t + LV_STEP - 1) / LV_STEP * LV_STEP - LV_STEP, scroll_acc -= 120;
+    while (scroll_acc <= -120) t = t / LV_STEP * LV_STEP + LV_STEP, scroll_acc += 120;
     if (t < LV_NORMAL) t = LV_NORMAL;
     if (t > LV_MAX) t = LV_MAX;
     if (t != want) go(t);
@@ -709,10 +758,11 @@ static void on_scroll(int delta)
 
 static void on_click(int id)
 {
+    if (id >= ID_L0 && id <= ID_L100) {
+        go((id - ID_L0) * LV_STEP);
+        return;
+    }
     switch (id) {
-    case ID_NORMAL: go(LV_NORMAL); break;
-    case ID_ECO: go(LV_ECO); break;
-    case ID_MAX: go(LV_MAX); break;
     case ID_HZ:
         hz60 = !hz60;
         save_hz(hz60);
@@ -772,14 +822,8 @@ static int item_props(struct db_w *w, int id, const char *key)
     case ID_ROOT:
         p[n++] = (typeof(p[0])){"children-display", 's', "submenu", 0};
         break;
-    case ID_NORMAL: case ID_ECO: case ID_MAX:
-        p[n++] = (typeof(p[0])){"label", 's', level_label[id - ID_NORMAL], 0};
-        p[n++] = (typeof(p[0])){"toggle-type", 's', "radio", 0};
-        p[n++] = (typeof(p[0])){"toggle-state", 'i', 0, want == id - ID_NORMAL};
-        p[n++] = (typeof(p[0])){"enabled", 'b', 0, !want_quit};
-        break;
     case ID_HZ:
-        p[n++] = (typeof(p[0])){"label", 's', "60 Hz Screens in MaxEco", 0};
+        p[n++] = (typeof(p[0])){"label", 's', "60 Hz Screens at 100%", 0};
         p[n++] = (typeof(p[0])){"toggle-type", 's', "checkmark", 0};
         p[n++] = (typeof(p[0])){"toggle-state", 'i', 0, hz60};
         break;
@@ -804,7 +848,12 @@ static int item_props(struct db_w *w, int id, const char *key)
         p[n++] = (typeof(p[0])){"enabled", 'b', 0, !(want_quit && busy)};
         break;
     default:
-        return 0;
+        if (id < ID_L0 || id > ID_L100) return 0;
+        p[n++] = (typeof(p[0])){"label", 's', level_label[id - ID_L0], 0};
+        p[n++] = (typeof(p[0])){"toggle-type", 's', "radio", 0};
+        p[n++] = (typeof(p[0])){"toggle-state", 'i', 0, want == (id - ID_L0) * LV_STEP};
+        p[n++] = (typeof(p[0])){"enabled", 'b', 0, !want_quit};
+        break;
     }
     unsigned a = 0;
     if (!key) a = dw_abegin(w, 8);
@@ -1181,15 +1230,16 @@ int main(int argc, char **argv)
             return 0;
         }
         if (rt_streq(a, "--restore-display")) {
-            /* login after the PC was turned off in MaxEco with 60 Hz screens;
+            /* login after the PC was turned off at 100 % with 60 Hz screens;
              * when the tray starts with the session it does this itself */
             autostart_on = autostart_enabled();
             if (autostart_on || rt_exists(STATE_FILE)) return 0;
             return display_restore() == 0 ? 0 : 1;
         }
         static const char use[] = "usage: maxeco [--version | --restore-display]\n"
-                                  "Tray switch for the power level. The menu has Normal, Eco, MaxEco,\n"
-                                  "60 Hz Screens in MaxEco, Start With System, Check for Updates and Quit.\n";
+                                  "Tray switch for the power level. The menu has the levels 0% (off) to\n"
+                                  "100% (lowest power), 60 Hz Screens at 100%, Start With System,\n"
+                                  "Check for Updates and Quit.\n";
         rt_write_all(rt_streq(a, "--help") ? 1 : 2, use, sizeof use - 1);
         return rt_streq(a, "--help") ? 0 : 2;
     }
@@ -1244,7 +1294,7 @@ int main(int argc, char **argv)
     int saved = saved_level();
     if (level != LV_NORMAL) screens_for_level(); /* new login while a level stayed on */
     else if (saved != LV_NORMAL) go(saved);      /* the level chosen before the reboot */
-    else display_restore();                      /* the PC was turned off in MaxEco at 60 Hz */
+    else display_restore();                      /* the PC was turned off at 100 % with 60 Hz */
 
     for (;;) {
         struct rt_pollfd f[2] = {{sess.fd, RT_POLLIN, 0}, {sfd, RT_POLLIN, 0}};

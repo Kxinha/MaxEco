@@ -1,13 +1,14 @@
 // MaxEco: the user sitting at the machine may switch the levels without
-// typing a password, and nothing else: start maxeco-level@eco.service or
-// maxeco-level@max.service, start and stop maxeco.service (Normal).
+// typing a password, and nothing else: start maxeco-level@N.service (N = 1
+// to 100, or eco and max from MaxEco 1.3 and older), start and stop
+// maxeco.service (0 %, Normal).
 polkit.addRule(function (action, subject) {
     if (action.id != "org.freedesktop.systemd1.manage-units" || !subject.local || !subject.active) {
         return polkit.Result.NOT_HANDLED;
     }
     var unit = action.lookup("unit"), verb = action.lookup("verb");
     if ((unit == "maxeco.service" && (verb == "start" || verb == "stop")) ||
-        ((unit == "maxeco-level@eco.service" || unit == "maxeco-level@max.service") && verb == "start")) {
+        (/^maxeco-level@([1-9]|[1-9][0-9]|100|eco|max)\.service$/.test(unit) && verb == "start")) {
         return polkit.Result.YES;
     }
     return polkit.Result.NOT_HANDLED;

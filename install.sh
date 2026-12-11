@@ -110,7 +110,7 @@ install_package() {
 }
 
 # the tray ends on SIGTERM keeping the level (it does not go back to Normal),
-# so a new version can take over while Eco or MaxEco stays on
+# so a new version can take over while a level stays on
 start_tray() {
     if [ "${MAXECO_NO_START:-0}" = 1 ] || [ "${RPM_OSTREE:-0}" = 1 ]; then return; fi
     if [ "$(id -u)" -eq 0 ] || [ -z "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then

@@ -1,4 +1,4 @@
-# Started by the tray: maxeco-level@eco.service or maxeco-level@max.service.
+# Started by the tray: maxeco-level@N.service, N = 1 to 100 (percent).
 # maxeco.service comes first and saves the settings, so stopping it later
 # puts everything back.
 [Unit]
