@@ -81,7 +81,17 @@ msg "source  $(basename "$TARBALL")"
 
 tar -C "$WORK" -xzf "$TARBALL"
 SRC="$WORK/$SRCNAME"
+# The update window links to Qt 6. Built against the oldest Qt 6 in use (Ubuntu 22.04, Qt 6.2) it
+# runs on every newer one, so the same file goes into all three packages. MAXECO_LOCAL_QT=1
+# builds it against the Qt of this machine instead (then it needs that Qt version or newer).
+if command -v podman >/dev/null && [ "${MAXECO_LOCAL_QT:-0}" != 1 ]; then
+    podman run --rm -v "$SRC:/src:Z" -w /src docker.io/library/ubuntu:22.04 sh -c \
+        'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends g++ make pkg-config qt6-base-dev >/dev/null && make -s build/update-dialog' \
+        > "$WORK/qt.log" 2>&1 || { cat "$WORK/qt.log"; die "the update window did not build in ubuntu:22.04 (MAXECO_LOCAL_QT=1 builds it here)"; }
+    msg "qt      update window built against Qt 6.2 (ubuntu:22.04)"
+fi
 make -s -C "$SRC"
+[ -x "$SRC/build/update-dialog" ] || msg "qt      no Qt 6 here: these packages update through notifications"
 "$SRC/tests/t_helper.sh" "$SRC/build/maxeco-helper" > "$WORK/t_helper.log" \
     || { cat "$WORK/t_helper.log"; die "helper tests failed"; }
 STAGE="$WORK/stage"
@@ -118,8 +128,10 @@ depend = polkit
 depend = curl
 optdepend = nvidia-utils: limits for NVIDIA graphics cards
 optdepend = libkscreen: optional 60 Hz screens in MaxEco on KDE Plasma (kscreen-doctor)
+optdepend = qt6-base: the update window (without it the updater uses notifications)
 makedepend = gcc
 makedepend = make
+makedepend = qt6-base
 INFO
     # .MTREE is the file index pacman checks on install, owned by root like any Arch package
     ( cd "$root" && LANG=C bsdtar -czf .MTREE --format=mtree --uid 0 --gid 0 --uname root --gname root \
@@ -148,6 +160,7 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Depends: libc6 (>= $GLIBC_MIN), systemd, polkitd | policykit-1, curl
+Recommends: libqt6widgets6t64 | libqt6widgets6
 Maintainer: $PACKAGER
 Installed-Size: $size
 Homepage: $URL
@@ -193,7 +206,8 @@ POSTRM
 # ------------------------------------------------------------------ rpm
 build_rpm() {
     command -v rpmbuild >/dev/null || die "rpmbuild not found"
-    local topdir="$WORK/rpm"
+    local topdir="$WORK/rpm" DIALOG_DEF=
+    [ -x "$SRC/build/update-dialog" ] && DIALOG_DEF="maxeco_dialog $SRC/build/update-dialog"
     mkdir -p "$topdir/SOURCES" "$topdir/SPECS"
     cp "$TARBALL" "$topdir/SOURCES/"
     cp "$SRC/packaging/maxeco.spec" "$topdir/SPECS/"
@@ -203,6 +217,7 @@ build_rpm() {
     rpmbuild --quiet --nodeps --define "_topdir $topdir" --define "_buildhost maxeco-build" \
         --define "_rpmformat 4" --define "_binary_payload w9.xzdio" \
         --define "use_source_date_epoch_as_buildtime 1" --define "clamp_mtime_to_source_date_epoch 1" \
+        ${DIALOG_DEF:+--define "$DIALOG_DEF"} \
         -bb "$topdir/SPECS/maxeco.spec" > "$WORK/rpmbuild.log" 2>&1 \
         || { cat "$WORK/rpmbuild.log"; die "rpmbuild failed"; }
     local out

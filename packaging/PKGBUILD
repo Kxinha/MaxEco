@@ -7,8 +7,9 @@ pkgdesc="Tray slider from 0% to 100% power saving for the CPU, GPUs and fans"
 arch=('x86_64')
 license=('MIT')
 depends=('glibc' 'systemd' 'polkit' 'curl')
-makedepends=('gcc' 'make')
-optdepends=('nvidia-utils: limits for NVIDIA graphics cards'
+makedepends=('gcc' 'make' 'qt6-base')
+optdepends=('qt6-base: the update window (without it the updater uses notifications)'
+            'nvidia-utils: limits for NVIDIA graphics cards'
             'libkscreen: optional 60 Hz screens at 100% on KDE Plasma (kscreen-doctor)')
 options=('!debug')
 install=maxeco.install

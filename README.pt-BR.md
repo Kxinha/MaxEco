@@ -87,6 +87,8 @@ A parte root (`maxeco-helper`) só roda por uma fração de segundo na hora de t
 
 Linux x86_64 com systemd, polkit 0.106 ou mais novo (a versão que lê regras em JavaScript), glibc 2.34 ou mais nova, e uma bandeja que fale StatusNotifierItem. O KDE Plasma já vem pronto, o GNOME precisa da extensão *AppIndicator and KStatusNotifierItem Support*, e a maioria dos outros painéis funciona. Em outras arquiteturas compile da fonte com `make LIBC=1` (mesmo programa, ligado à biblioteca C, cerca de 1,8 MB de RSS por causa da biblioteca compartilhada).
 
+A janela de atualização é um programinha em Qt 6 que só roda durante a atualização (Qt 6 Widgets, que o KDE Plasma já tem). Sem Qt 6 o atualizador usa notificações.
+
 ## Instalar
 
 ```sh
@@ -150,9 +152,10 @@ Se outra ferramenta também ajusta a GPU ou as fans (um serviço de overclock, u
 tests/t_helper.sh                                          # helper contra um sysfs falso (processador, vídeo, chips de fan), em vários níveis
 dbus-run-session -- python3 -I tests/t_tray.py build/maxeco  # bandeja num barramento privado, com bandeja, systemctl e kscreen-doctor falsos
 tests/t_install.sh                                         # install.sh com curl, sudo e gerenciadores de pacote falsos, depois do packaging/build.sh
+tests/t_update.sh                                          # o atualizador e sua janela Qt fora da tela, com curl, pacman e pkexec falsos
 ```
 
-Nenhum dos dois mexe na máquina de verdade.
+Nenhum deles mexe na máquina de verdade.
 
 ## Licença
 

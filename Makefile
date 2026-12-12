@@ -9,6 +9,8 @@ LIBDIR ?= $(PREFIX)/lib
 DATADIR ?= $(PREFIX)/share
 UNITDIR ?= $(LIBDIR)/systemd/system
 CC ?= cc
+PKG_CONFIG ?= pkg-config
+CXXFLAGS ?= -O2 -pipe
 
 WARN = -Wall -Wextra -Wno-unused-function -Wshadow -Wformat=2
 TRAY_BASE = -Os -std=gnu11 $(WARN) -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -28,7 +30,21 @@ HELPER_CFLAGS += -D_FORTIFY_SOURCE=2
 endif
 HELPER_LDFLAGS = -pie -Wl,-z,relro,-z,now -ldl
 
-all: build/maxeco build/maxeco-helper
+# The update window is a small Qt 6 program (only runs while updating), built when Qt 6 Widgets
+# is there. Ubuntu 22.04 has Qt 6 without .pc files, so the headers are looked up too. Without
+# it the updater falls back on kdialog, zenity or a notification.
+QT_CFLAGS := $(shell $(PKG_CONFIG) --cflags Qt6Widgets 2>/dev/null)
+QT_LIBS := $(shell $(PKG_CONFIG) --libs Qt6Widgets 2>/dev/null)
+ifeq ($(QT_LIBS),)
+QT_INC := $(firstword $(patsubst %/QtWidgets,%,$(wildcard /usr/include/qt6/QtWidgets /usr/include/*/qt6/QtWidgets)))
+ifneq ($(QT_INC),)
+QT_CFLAGS := -I$(QT_INC) -I$(QT_INC)/QtWidgets -I$(QT_INC)/QtGui -I$(QT_INC)/QtCore
+QT_LIBS := -lQt6Widgets -lQt6Gui -lQt6Core
+endif
+endif
+DIALOG := $(if $(QT_LIBS),build/update-dialog)
+
+all: build/maxeco build/maxeco-helper $(DIALOG)
 
 build/maxeco: src/maxeco.c src/rt.h src/dbus.h
 	@mkdir -p build
@@ -38,10 +54,15 @@ build/maxeco-helper: src/maxeco-helper.c
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(HELPER_CFLAGS) -o $@ src/maxeco-helper.c $(LDFLAGS) $(HELPER_LDFLAGS)
 
+build/update-dialog: src/update-dialog.cpp
+	@mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fPIC $(WARN) $(QT_CFLAGS) -o $@ src/update-dialog.cpp $(LDFLAGS) $(QT_LIBS) -s
+
 install: all
 	install -Dm755 build/maxeco $(DESTDIR)$(BINDIR)/maxeco
 	install -Dm755 build/maxeco-helper $(DESTDIR)$(LIBDIR)/maxeco/maxeco-helper
 	install -Dm755 data/update.sh $(DESTDIR)$(LIBDIR)/maxeco/update.sh
+	if [ -f build/update-dialog ]; then install -Dm755 build/update-dialog $(DESTDIR)$(LIBDIR)/maxeco/update-dialog; fi
 	install -Dm644 data/maxeco.service $(DESTDIR)$(UNITDIR)/maxeco.service
 	install -Dm644 data/maxeco-level@.service $(DESTDIR)$(UNITDIR)/maxeco-level@.service
 	install -Dm644 data/maxeco-resume.service $(DESTDIR)$(UNITDIR)/maxeco-resume.service

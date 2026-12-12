@@ -23,25 +23,66 @@ cache="${XDG_CACHE_HOME:-$HOME/.cache}/$PKG"
 tmp=
 trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
+trap '' PIPE    # a progress window closed early must not stop the update
 
 has() { command -v "$1" >/dev/null 2>&1; }
 
-say() { # a message that needs no answer
-    if [ "$auto" = no ] && has kdialog; then kdialog --title "$APP" --icon "$ICON" --msgbox "$1"
-    elif [ "$auto" = no ] && has zenity; then zenity --info --title="$APP" --no-markup --text="$1" 2>/dev/null
-    else notify-send -a "$APP" -i "$ICON" "$APP" "$1"; fi >/dev/null 2>&1
+# The windows are update-dialog, a small Qt program installed next to this script
+# (lib/maxeco/update-dialog). Without it (no Qt 6) kdialog, zenity or a notification.
+here=$(dirname "$(readlink -f "$0" 2>/dev/null || echo "$0")")
+dialog=${MAXECO_DIALOG:-$here/update-dialog}
+[ -x "$dialog" ] || dialog=
+prog=   # the progress window, while it is open
+
+# qt MODE HEADING TEXT [--option value]...: 0 = yes or OK, 1 = no, anything else = not shown
+qt() {
+    [ -n "$dialog" ] || return 9
+    m=$1 h=$2 t=$3
+    shift 3
+    "$dialog" "$m" --app "$APP" --icon "$ICON" --desktop "$PKG" --heading "$h" --text "$t" "$@" </dev/null >/dev/null 2>&1
 }
+showing() { [ -n "$prog" ] && kill -0 "$prog" 2>/dev/null; }
+# one line for the progress window: no tabs, line breaks as \n
+flat() { printf '%s' "$1" | tr '\t' ' ' | awk 'NR > 1 { printf "\\n" } { printf "%s", $0 }'; }
 
 note() { has notify-send && notify-send -a "$APP" -i "$ICON" "$APP" "$1" >/dev/null 2>&1; }
 
-die() {
-    if has kdialog; then kdialog --title "$APP" --icon "$ICON" --error "$1"
-    elif has zenity; then zenity --error --title="$APP" --no-markup --text="$1" 2>/dev/null
-    else note "$1"; fi >/dev/null 2>&1
+say() { # say HEADING TEXT: a message that needs no answer
+    if showing; then
+        printf 'done %s\t%s\n' "$1" "$(flat "$2")" >&3
+        return
+    fi
+    if [ "$auto" = no ]; then
+        qt info "$1" "$2"
+        case $? in 0|1) return ;; esac
+        if has kdialog; then kdialog --title "$APP" --icon "$ICON" --msgbox "$1. $2" >/dev/null 2>&1; return; fi
+        if has zenity; then zenity --info --title="$APP" --no-markup --text="$1. $2" >/dev/null 2>&1; return; fi
+    fi
+    note "$1. $2"
+}
+
+die() { # die TEXT [HEADING]
+    h=${2:-The update did not finish}
+    if showing; then
+        printf 'fail %s\t%s\n' "$h" "$(flat "$1")" >&3
+        exit 1
+    fi
+    qt error "$h" "$1"
+    case $? in
+        0|1) ;;
+        *)  if has kdialog; then kdialog --title "$APP" --icon "$ICON" --error "$1"
+            elif has zenity; then zenity --error --title="$APP" --no-markup --text="$1" 2>/dev/null
+            else note "$1"; fi >/dev/null 2>&1 ;;
+    esac
     exit 1
 }
 
 ask() { # Update now or Later
+    if [ "$auto" = no ]; then
+        qt ask "Update available" "$APP $new is out. You have $have." --from "$have" --to "$new" \
+            --yes "Update now" --no Later
+        case $? in 0) return 0 ;; 1) return 1 ;; esac
+    fi
     if [ "$auto" = no ] && has kdialog; then
         kdialog --title "$APP" --icon "$ICON" --yes-label "Update now" --no-label Later --yesno "$1" >/dev/null 2>&1
     elif [ "$auto" = no ] && has zenity; then
@@ -52,6 +93,20 @@ ask() { # Update now or Later
         [ "$(notify-send -a "$APP" -i "$ICON" -t 20000 -A "go=Update now" "$APP" "$1" 2>/dev/null)" = go ]
     fi
 }
+
+# The window that stays open while the new version downloads and installs; step TEXT
+# changes its line. Without it, one notification says the download started.
+progress() {
+    if [ -n "$dialog" ] && mkfifo "$tmp/progress" 2>/dev/null; then
+        "$dialog" progress --app "$APP" --icon "$ICON" --desktop "$PKG" --heading "Updating $APP" \
+            --text "Downloading $new…" --from "$have" --to "$new" <"$tmp/progress" >/dev/null 2>&1 &
+        prog=$!
+        exec 3>"$tmp/progress"
+    else
+        note "Downloading $new."
+    fi
+}
+step() { if showing; then printf 'text %s\n' "$1" >&3; fi; }
 
 latest() {
     v=$(curl -fsSIL --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$GITHUB/releases/latest" 2>/dev/null \
@@ -103,7 +158,7 @@ put() { # put KIND FILE
         rpm)
             if has rpm-ostree && [ -e /run/ostree-booted ]; then
                 as_root rpm-ostree install -y "$2"
-                say "The new version is ready. Restart the computer to use it."
+                say "$APP $new is ready" "Restart the computer to use it."
                 exit 0
             elif has dnf; then as_root dnf install -y "$2"
             elif has zypper; then as_root zypper --non-interactive install --allow-unsigned-rpm "$2"
@@ -118,17 +173,17 @@ main() {
         [ -z "$(find "$cache/update-check" -mmin -1200 2>/dev/null)" ] || exit 0
     fi
     if ! has curl; then
-        [ "$auto" = yes ] || die "curl is not installed, so the update cannot be downloaded."
+        [ "$auto" = yes ] || die "curl is not installed, so the update cannot be downloaded." "Could not check for updates"
         exit 1
     fi
     new=$(latest)
     if [ -z "$new" ]; then
-        [ "$auto" = yes ] || die "Could not check for updates. Is the internet working?"
+        [ "$auto" = yes ] || die "Is the internet working? GitHub and GitLab did not answer." "Could not check for updates"
         exit 1
     fi
     mkdir -p "$cache" && : >"$cache/update-check"
     if [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | tail -n 1)" = "$have" ]; then
-        [ "$auto" = yes ] || say "You have the latest version, $have."
+        [ "$auto" = yes ] || say "You have the latest version" "$APP $have is the newest release."
         exit 0
     fi
     ask "$APP $new is out. You have $have." || exit 0
@@ -137,7 +192,7 @@ main() {
     [ "$kind" != none ] || die "This copy was not installed by a package, so it cannot update itself.
 Get the new version at https://github.com/$GITHUB/releases/latest"
     tmp=$(mktemp -d) && chmod 755 "$tmp" || die "No room for the download."
-    note "Downloading $new."
+    progress
     file=
     for base in "https://github.com/$GITHUB/releases/download/v$new" \
                 "https://gitlab.com/$GITLAB/-/releases/v$new/downloads"; do
@@ -153,8 +208,9 @@ Get the new version at https://github.com/$GITHUB/releases/latest"
     got=$(sha256sum "$tmp/$file" | cut -d' ' -f1)
     [ -n "$want" ] && [ "$want" = "$got" ] || die "The downloaded file does not match its SHA256, nothing was installed."
     chmod 644 "$tmp/$file"
+    step "Installing… the system asks for your password once."
     put "$kind" "$tmp/$file"
-    note "Version $new is installed."
+    if showing; then say "$APP $new is installed" "It starts again by itself."; else note "Version $new is installed."; fi
     exit 10
 }
 

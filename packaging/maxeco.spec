@@ -1,6 +1,8 @@
 # Built by packaging/build.sh (rpmbuild -bb, Source0 = the release tarball).
 # Release has no %%{?dist}, so one rpm serves Fedora, openSUSE and the rest.
 %global debug_package %{nil}
+# Qt 6 is only for the update window, which falls back on notifications without it
+%global __requires_exclude ^libQt6
 
 Name:           maxeco
 Version:        1.4.0
@@ -16,6 +18,7 @@ Requires:       glibc >= 2.34
 Requires:       systemd
 Requires:       polkit
 Requires:       curl
+Recommends:     (qt6-qtbase-gui or libQt6Widgets6)
 
 %description
 A power saving slider in the system tray, from 0% (off, everything as usual)
@@ -32,6 +35,8 @@ graphics card limits and the Nuvoton motherboard fan curves.
 %setup -q
 
 %build
+# packaging/build.sh hands over an update window built against the oldest Qt 6, so it runs on all
+%{?maxeco_dialog:install -Dm755 %{maxeco_dialog} build/update-dialog}
 make
 
 %check
@@ -42,6 +47,8 @@ make install DESTDIR=%{buildroot} PREFIX=/usr
 strip --strip-all %{buildroot}/usr/lib/maxeco/maxeco-helper
 # %%license below puts the same file in the same place
 rm -f %{buildroot}/usr/share/licenses/maxeco/LICENSE
+# the update window is there only when Qt 6 was
+if [ -e %{buildroot}/usr/lib/maxeco/update-dialog ]; then echo /usr/lib/maxeco/update-dialog; fi > dialog.files
 
 %post
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -55,7 +62,7 @@ fi
 %postun
 systemctl daemon-reload >/dev/null 2>&1 || :
 
-%files
+%files -f dialog.files
 %license LICENSE
 %doc README.md README.pt-BR.md
 /usr/bin/maxeco

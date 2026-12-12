@@ -87,6 +87,8 @@ The root part (`maxeco-helper`) only runs for a fraction of a second when the le
 
 Linux on x86_64 with systemd and polkit 0.106 or newer (the version that reads JavaScript rules), glibc 2.34 or newer, and a tray that speaks StatusNotifierItem: KDE Plasma out of the box, GNOME with the *AppIndicator and KStatusNotifierItem Support* extension, and most other panels. For other architectures build from source with `make LIBC=1` (same program, linked to the C library, about 1.8 MB RSS because of the shared library).
 
+The update window is a small Qt 6 program that only runs while updating (Qt 6 Widgets, already there on KDE Plasma). Without Qt 6 the updater uses notifications instead.
+
 ## Install
 
 ```sh
@@ -150,9 +152,10 @@ If another tool also tunes the GPU or the fans (an overclock service, a fan cont
 tests/t_helper.sh                                          # helper against a fake sysfs tree (CPU, GPUs, fan chips), several levels
 dbus-run-session -- python3 -I tests/t_tray.py build/maxeco  # tray on a private bus, fake tray host, systemctl and kscreen-doctor
 tests/t_install.sh                                         # install.sh with fake curl, sudo and package managers, after packaging/build.sh
+tests/t_update.sh                                          # the updater and its Qt window offscreen, fake curl, pacman and pkexec
 ```
 
-Neither touches the real machine.
+None of them touches the real machine.
 
 ## License
 
