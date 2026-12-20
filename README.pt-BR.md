@@ -2,7 +2,7 @@
 
 **Abra o MaxEco pelo menu de aplicativos para ver o painel Qt.** A bandeja mantém os atalhos de economia. No terminal, `maxeco --show` abre o painel mesmo quando o ícone já está rodando. O início automático no login mantém só a bandeja.
 
-Ao abrir o painel, o MaxEco consulta em paralelo as branches `updates` do [GitHub](https://github.com/Kxinha/MaxEco/tree/updates) e do [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/updates). Se houver uma versão mais nova, a janela Qt oferece **Update now** ou **Later**. O app baixa o pacote da distro, confere o SHA256 e solicita a autorização do sistema para instalá-lo. Feche o painel para a bandeja reiniciar com a nova versão. A verificação diária da bandeja é opcional e independente da consulta ao abrir o painel.
+Ao abrir o painel, o MaxEco consulta em paralelo o arquivo `packages/VERSION` na branch `main` do [GitHub](https://github.com/Kxinha/MaxEco/tree/main/packages) e do [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/main/packages). Se houver uma versão mais nova, a janela Qt oferece **Update now** ou **Later**. O app baixa o pacote da distro, confere o SHA256 e solicita a autorização do sistema para instalá-lo. Feche o painel para a bandeja reiniciar com a nova versão. A verificação diária da bandeja é opcional e independente da consulta ao abrir o painel.
 
 [English](README.md)
 
@@ -125,15 +125,15 @@ As opções vão do lado do bash, por exemplo `curl -fsSL .../install.sh | MAXEC
 | `MAXECO_FORMAT=deb` | força o tipo de pacote (`arch`, `deb` ou `rpm`) |
 | `MAXECO_NO_START=1` | não abre o ícone na bandeja no final |
 
-Ou baixe o pacote você mesmo em [canal de atualizações](https://github.com/Kxinha/MaxEco/tree/updates):
+Ou baixe o pacote você mesmo em [canal de atualizações](https://github.com/Kxinha/MaxEco/tree/main/packages):
 
 | Distro | Arquivo | Instalar | Remover |
 |---|---|---|---|
-| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
-| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.1-1_amd64.deb` | `sudo apt install ./maxeco_1.5.1-1_amd64.deb` | `sudo apt remove maxeco` |
-| Fedora, Nobara | `maxeco-1.5.1-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.1-1.x86_64.rpm` | `sudo dnf remove maxeco` |
-| openSUSE | `maxeco-1.5.1-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.1-1.x86_64.rpm` | `sudo zypper remove maxeco` |
-| Bazzite, Silverblue, Kinoite | `maxeco-1.5.1-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.1-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
+| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
+| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.2-1_amd64.deb` | `sudo apt install ./maxeco_1.5.2-1_amd64.deb` | `sudo apt remove maxeco` |
+| Fedora, Nobara | `maxeco-1.5.2-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.2-1.x86_64.rpm` | `sudo dnf remove maxeco` |
+| openSUSE | `maxeco-1.5.2-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.2-1.x86_64.rpm` | `sudo zypper remove maxeco` |
+| Bazzite, Silverblue, Kinoite | `maxeco-1.5.2-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.2-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
 
 O `SHA256SUMS` do mesmo canal tem o checksum de cada arquivo. Remover o pacote volta pro 0 % antes.
 

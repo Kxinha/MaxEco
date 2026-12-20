@@ -70,11 +70,12 @@ if git -C "$TOP" rev-parse --git-dir >/dev/null 2>&1; then
     if [ -n "$(git -C "$TOP" status --porcelain --untracked-files=no)" ] && [ "${ALLOW_DIRTY:-0}" != 1 ]; then
         die "uncommitted changes: commit them first (or ALLOW_DIRTY=1 for a test build of HEAD)"
     fi
-    git -C "$TOP" archive --format=tar.gz --prefix="$SRCNAME/" -o "$TARBALL" HEAD
+    # Do not embed the previous packages (including their source tarball).
+    git -C "$TOP" archive --format=tar.gz --prefix="$SRCNAME/" -o "$TARBALL" HEAD -- . ':!packages'
 else
     # no git yet: the files a checkout would have
     tar -C "$TOP" --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner \
-        --exclude=build --exclude=dist --exclude=packaging/pkg --exclude=packaging/src \
+        --exclude=build --exclude=dist --exclude=./packages --exclude=packaging/pkg --exclude=packaging/src \
         --exclude='*.pkg.tar.*' --exclude=__pycache__ \
         --transform="s,^\.,$SRCNAME," -czf "$TARBALL" .
 fi

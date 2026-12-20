@@ -22,8 +22,8 @@ case "${1:-}" in
 esac
 # Keep fallback dialogs in English without changing the desktop session.
 export LANGUAGE=en LC_ALL=C.UTF-8
-github="https://raw.githubusercontent.com/$GITHUB/updates"
-gitlab="https://gitlab.com/$GITLAB/-/raw/updates"
+github="https://raw.githubusercontent.com/$GITHUB/main/packages"
+gitlab="https://gitlab.com/$GITLAB/-/raw/main/packages"
 have="${1:?version}" program="${2:?program}"
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/$PKG"
@@ -114,7 +114,7 @@ progress() {
 }
 step() { if showing; then printf 'text %s\n' "$1" >&3; fi; }
 
-# Read both update branches concurrently. A missing or stale mirror cannot
+# Read packages/VERSION on main from both mirrors concurrently. A missing or stale mirror cannot
 # hide a newer version. No executable code is taken from the version file.
 fetch_version() {
     curl -fsSL --proto '=https' --max-time 12 --max-filesize 128 "$1/VERSION" >"$2" 2>/dev/null || : >"$2"

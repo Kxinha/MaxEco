@@ -2,7 +2,7 @@
 
 **Open MaxEco from the application menu to see the Qt panel.** The tray keeps the preset shortcuts. Run `maxeco --show` to open the panel from a terminal, even when the tray is already active. Login autostart opens only the tray.
 
-Opening the panel checks the `updates` branches on [GitHub](https://github.com/Kxinha/MaxEco/tree/updates) and [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/updates) in parallel. If a newer version is available, a Qt window offers **Update now** or **Later**. The app downloads your distro package, checks SHA256 and requests system approval to install. Close the panel for the tray to restart with the new version. Daily background checks are optional and separate from the check on opening.
+Opening the panel checks `packages/VERSION` on the `main` branch of [GitHub](https://github.com/Kxinha/MaxEco/tree/main/packages) and [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/main/packages) in parallel. If a newer version is available, a Qt window offers **Update now** or **Later**. The app downloads your distro package, checks SHA256 and requests system approval to install. Close the panel for the tray to restart with the new version. Daily background checks are optional and separate from the check on opening.
 
 [Português (BR)](README.pt-BR.md)
 
@@ -125,15 +125,15 @@ Options go on the bash side of the pipe, for example `curl -fsSL .../install.sh 
 | `MAXECO_FORMAT=deb` | forces the package type (`arch`, `deb` or `rpm`) |
 | `MAXECO_NO_START=1` | does not start the tray icon at the end |
 
-Or download the package yourself from [the update channel](https://github.com/Kxinha/MaxEco/tree/updates):
+Or download the package yourself from [the update channel](https://github.com/Kxinha/MaxEco/tree/main/packages):
 
 | Distro | File | Install | Remove |
 |---|---|---|---|
-| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
-| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.1-1_amd64.deb` | `sudo apt install ./maxeco_1.5.1-1_amd64.deb` | `sudo apt remove maxeco` |
-| Fedora, Nobara | `maxeco-1.5.1-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.1-1.x86_64.rpm` | `sudo dnf remove maxeco` |
-| openSUSE | `maxeco-1.5.1-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.1-1.x86_64.rpm` | `sudo zypper remove maxeco` |
-| Bazzite, Silverblue, Kinoite | `maxeco-1.5.1-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.1-1.x86_64.rpm`, then reboot | `rpm-ostree uninstall maxeco` |
+| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
+| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.2-1_amd64.deb` | `sudo apt install ./maxeco_1.5.2-1_amd64.deb` | `sudo apt remove maxeco` |
+| Fedora, Nobara | `maxeco-1.5.2-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.2-1.x86_64.rpm` | `sudo dnf remove maxeco` |
+| openSUSE | `maxeco-1.5.2-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.2-1.x86_64.rpm` | `sudo zypper remove maxeco` |
+| Bazzite, Silverblue, Kinoite | `maxeco-1.5.2-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.2-1.x86_64.rpm`, then reboot | `rpm-ostree uninstall maxeco` |
 
 `SHA256SUMS` in the same branch has the checksum of every file. Removing the package goes back to 0 % first.
 
@@ -148,6 +148,12 @@ sudo systemctl daemon-reload
 `packaging/build.sh` builds the source tarball, the three packages and `SHA256SUMS` into `dist/`, without root and on any distro (the `.deb` needs `dpkg-deb`, the `.rpm` needs `rpmbuild`).
 
 Then open **MaxEco** from the application menu.
+
+### Publishing updates
+
+Keep the source and packages together on `main`. After a full build and tests, replace the previous contents of `packages/` with the complete set from `dist/`. Commit the new files and deletions together and push `main` to both mirrors. The installer and Qt updater read that directory directly.
+
+The fixed `updates` tag lets versions 1.5.0 and 1.5.1 install 1.5.2 using their original URLs. Leave that tag unchanged. From 1.5.2 onward the app reads `main/packages`.
 
 ## How it works
 

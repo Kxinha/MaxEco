@@ -29,9 +29,9 @@ while [ $# -gt 0 ]; do
 done
 echo "$url" >>"$FAKE_LOG"
 case $url in
-    https://raw.githubusercontent.com/*/updates/VERSION) echo "$FAKE_NEW" ;;
-    https://gitlab.com/*/updates/VERSION) echo "$FAKE_GL" ;;
-    https://*/updates/*) [ -f "$FAKE_FIX/${url##*/}" ] && cp "$FAKE_FIX/${url##*/}" "$out" || exit 22 ;;
+    https://raw.githubusercontent.com/Kxinha/MaxEco/main/packages/VERSION) echo "$FAKE_NEW" ;;
+    https://gitlab.com/kxinha/MaxEco/-/raw/main/packages/VERSION) echo "$FAKE_GL" ;;
+    https://raw.githubusercontent.com/Kxinha/MaxEco/main/packages/*|https://gitlab.com/kxinha/MaxEco/-/raw/main/packages/*) [ -f "$FAKE_FIX/${url##*/}" ] && cp "$FAKE_FIX/${url##*/}" "$out" || exit 22 ;;
     *) exit 22 ;;
 esac
 EOF
