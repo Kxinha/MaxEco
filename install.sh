@@ -12,7 +12,7 @@
 #   MAXECO_NO_START=1       do not start the tray icon at the end
 #   MAXECO_RELEASE_URL=...  any other folder with the release files (also file://)
 #
-# It picks the package for this distro from the updates branch (.pkg.tar.zst for
+# It picks the package for this distro from packages/ on main (.pkg.tar.zst for
 # pacman, .deb for apt, .rpm for dnf, zypper and rpm-ostree), installs it only
 # if its sha256 matches the release's SHA256SUMS, and uses the distro's own
 # package manager, so removing it later is the usual pacman -R, apt remove or
@@ -36,9 +36,9 @@ release_url() {
         return
     fi
     case "$mirror:$version" in
-        gitlab:latest) echo "$GITLAB/-/raw/updates" ;;
+        gitlab:latest) echo "$GITLAB/-/raw/main/packages" ;;
         gitlab:*)      echo "$GITLAB/-/releases/v$version/downloads" ;;
-        github:latest) echo "https://raw.githubusercontent.com/Kxinha/MaxEco/updates" ;;
+        github:latest) echo "https://raw.githubusercontent.com/Kxinha/MaxEco/main/packages" ;;
         github:*)      echo "$GITHUB/releases/download/v$version" ;;
         *)             die "MAXECO_MIRROR must be github or gitlab" ;;
     esac
