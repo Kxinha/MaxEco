@@ -12,7 +12,7 @@
 #   MAXECO_NO_START=1       do not start the tray icon at the end
 #   MAXECO_RELEASE_URL=...  any other folder with the release files (also file://)
 #
-# It picks the package for this distro from the release (.pkg.tar.zst for
+# It picks the package for this distro from the updates branch (.pkg.tar.zst for
 # pacman, .deb for apt, .rpm for dnf, zypper and rpm-ostree), installs it only
 # if its sha256 matches the release's SHA256SUMS, and uses the distro's own
 # package manager, so removing it later is the usual pacman -R, apt remove or
@@ -36,9 +36,9 @@ release_url() {
         return
     fi
     case "$mirror:$version" in
-        gitlab:latest) echo "$GITLAB/-/releases/permalink/latest/downloads" ;;
+        gitlab:latest) echo "$GITLAB/-/raw/updates" ;;
         gitlab:*)      echo "$GITLAB/-/releases/v$version/downloads" ;;
-        github:latest) echo "$GITHUB/releases/latest/download" ;;
+        github:latest) echo "https://raw.githubusercontent.com/Kxinha/MaxEco/updates" ;;
         github:*)      echo "$GITHUB/releases/download/v$version" ;;
         *)             die "MAXECO_MIRROR must be github or gitlab" ;;
     esac
@@ -129,7 +129,7 @@ start_tray() {
     else
         msg "starting the tray icon"
     fi
-    setsid -f /usr/bin/maxeco </dev/null >/dev/null 2>&1 || warn "could not start maxeco, open it from the application menu"
+    setsid -f /usr/bin/maxeco --show </dev/null >/dev/null 2>&1 || warn "could not start maxeco, open it from the application menu"
 }
 
 main() {
@@ -149,7 +149,7 @@ main() {
     # apt reads local packages as its _apt user, so the folder must be readable
     chmod 755 "$tmp"
 
-    msg "release files from $url"
+    msg "package files from $url"
     curl -fsSL "$url/SHA256SUMS" -o "$tmp/SHA256SUMS" || die "could not download SHA256SUMS from $url"
     name=$(grep -oE "  $pattern\$" "$tmp/SHA256SUMS" | sed 's/^  //' | head -1 || true)
     [ -n "$name" ] || die "the release has no $format package"

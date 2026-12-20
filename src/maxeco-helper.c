@@ -404,25 +404,107 @@ static void plan_memory(int pct)
     closedir(d);
 }
 
-/* Opt in to runtime PM only for local PCIe NVMe controllers. The driver
- * decides when it is safe to idle. Never issue disk or firmware commands. */
-static void plan_nvme(void)
+/* Bind all reads and writes to the same open controller directory. Kernel
+ * names (nvme0, nvme1...) can change between boots and after hotplug. */
+struct drive {
+    level_t key;
+    char name[32], model[128], serial[64], mode[16];
+    int fd, duplicate;
+};
+static level_t saved_drive;
+static int restore_on;
+
+static int drive_attr(int fd, const char *attr, char *buf, size_t cap)
 {
-    char dir[256], path[340], v[64];
+    int f = openat(fd, attr, O_RDONLY | O_CLOEXEC);
+    if (f < 0) return -1;
+    ssize_t n = read(f, buf, cap - 1);
+    close(f);
+    if (n <= 0 || n == (ssize_t)cap - 1) return -1;
+    while (n && (buf[n-1] == ' ' || buf[n-1] == '\n')) n--;
+    buf[n] = 0;
+    return !n || strpbrk(buf, "\t\r\n") ? -1 : 0;
+}
+
+static level_t drive_key(const char *model, const char *serial)
+{
+    /* Compact model + serial identifier for systemd. Reject ambiguous keys
+     * during enumeration. Do not put full serial numbers in unit names. */
+    unsigned long long key = 14695981039346656037ULL;
+    for (int i = 0; i < 2; i++) {
+        const unsigned char *s = (const unsigned char *)(i ? serial : model);
+        do { key = (key ^ *s) * 1099511628211ULL; } while (*s++);
+    }
+    return 100000000000LL + key % 900000000000ULL;
+}
+
+static int drives(level_t selected, struct drive *out, int list)
+{
+    struct drive all[64];
+    int count = 0, available = 0;
+    char dir[256];
     DIR *d;
-    if (sys_path(dir, sizeof dir, "/sys/class/nvme") || !(d = opendir(dir))) return;
+    if (sys_path(dir, sizeof dir, "/sys/class/nvme") || !(d = opendir(dir))) return 0;
     struct dirent *e;
     while ((e = readdir(d))) {
         const char *name = e->d_name;
-        if (strncmp(name, "nvme", 4) || !name[4] || name[4 + strspn(name + 4, "0123456789")] ||
-            join3(path, sizeof path, dir, name, "transport") || read_value(path, v, sizeof v) ||
-            strcmp(v, "pcie") || join3(path, sizeof path, dir, name, "device/power/runtime_status") ||
-            read_value(path, v, sizeof v) || (strcmp(v, "active") && strcmp(v, "suspended")) ||
-            join3(path, sizeof path, dir, name, "device/power/control") || read_value(path, v, sizeof v) ||
-            (strcmp(v, "on") && strcmp(v, "auto"))) continue;
-        plan_add(path, "auto");
+        if (strncmp(name, "nvme", 4) || !name[4] || name[4 + strspn(name + 4, "0123456789")]) continue;
+        if (count == 64) {
+            while (count) close(all[--count].fd);
+            closedir(d);
+            return 0;
+        }
+        struct drive *disk = &all[count];
+        int fd = openat(dirfd(d), name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (fd < 0) continue;
+        char v[64];
+        struct stat st;
+        if (strlen(name) >= sizeof disk->name ||
+            drive_attr(fd, "transport", v, sizeof v) || strcmp(v, "pcie") ||
+            drive_attr(fd, "model", disk->model, sizeof disk->model) ||
+            drive_attr(fd, "serial", disk->serial, sizeof disk->serial) ||
+            !disk->serial[strspn(disk->serial, "0 ")] ||
+            drive_attr(fd, "device/power/runtime_status", v, sizeof v) ||
+            (strcmp(v, "active") && strcmp(v, "suspended")) ||
+            drive_attr(fd, "device/power/control", disk->mode, sizeof disk->mode) ||
+            (strcmp(disk->mode, "on") && strcmp(disk->mode, "auto")) ||
+            fstatat(fd, "device/power/control", &st, 0) || !(st.st_mode & S_IWUSR)) {
+            close(fd);
+            continue;
+        }
+        disk->fd = fd;
+        strcpy(disk->name, name);
+        disk->key = drive_key(disk->model, disk->serial);
+        disk->duplicate = 0;
+        for (int i = 0; i < count; i++)
+            if (all[i].key == disk->key) all[i].duplicate = disk->duplicate = 1;
+        count++;
     }
     closedir(d);
+    for (int i = 0; i < count; i++) {
+        struct drive *disk = &all[i];
+        if (!disk->duplicate && (!selected || selected == disk->key)) {
+            available++;
+            if (list) {
+                size_t n = strlen(disk->serial);
+                printf("%lld\t%s\t%s\t%s\t%s\n", disk->key, disk->name, disk->model,
+                       disk->serial + (n > 4 ? n - 4 : 0), disk->mode);
+            }
+            if (out && selected) { *out = *disk; continue; }
+        }
+        close(disk->fd);
+    }
+    return available;
+}
+
+static int drive_mode(struct drive *disk, const char *mode)
+{
+    if (!strcmp(disk->mode, mode)) return 0;
+    int fd = openat(disk->fd, "device/power/control", O_WRONLY | O_TRUNC | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = write(fd, mode, strlen(mode));
+    close(fd);
+    return n == (ssize_t)strlen(mode) ? 0 : -1;
 }
 
 /* ------------------------------------------------------ motherboard fans */
@@ -712,6 +794,7 @@ static int save_state(void)
     fprintf(f, "# maxeco saved settings, restored by: maxeco-helper off\n");
     for (int i = 0; i < nitems; i++)
         fprintf(f, "file\t%s\t%s\n", items[i].path, items[i].value);
+    if (saved_drive) fprintf(f, "drive\t%lld\t%d\n", saved_drive, restore_on);
     if (nv_active) {
         fprintf(f, "nvactive\t0\t1\n");
         /* A process interruption during NVML writes leaves the conservative
@@ -751,10 +834,13 @@ static int load_state(void)
         char *a = strchr(line, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
         if (!a || !b) continue;
         *a++ = 0, *b++ = 0;
-        if (strcmp(line, "file") == 0 && nitems < MAX_ITEMS && safe_path(a)) {
+        if (strcmp(line, "file") == 0 && nitems < MAX_ITEMS && safe_path(a) && !strstr(a, "/class/nvme/")) {
             snprintf(items[nitems].path, sizeof items[nitems].path, "%s", a);
             snprintf(items[nitems].value, sizeof items[nitems].value, "%s", b);
             nitems++;
+        } else if (!strcmp(line, "drive")) {
+            saved_drive = strtoll(a, NULL, 10);
+            restore_on = !strcmp(b, "1");
         } else if (strcmp(line, "nvidia") == 0) {
             unsigned i = (unsigned)strtoul(a, NULL, 10);
             if (i < MAX_GPUS) nv_active = nv_saved[i] = 1, nv_saved_mw[i] = (unsigned)strtoul(b, NULL, 10);
@@ -775,7 +861,7 @@ static int load_state(void)
 
 /* --------------------------------------------------------------- level */
 /* "50", or the names of MaxEco 1.3 and older; -1 when it is none of them */
-static int parse_level(const char *v)
+static level_t parse_level(const char *v)
 {
     char *end;
     if (*v == 'c') return parse_profile(v);
@@ -786,22 +872,23 @@ static int parse_level(const char *v)
     return *end || n < 1 || n > 100 ? -1 : (int)n;
 }
 
-static int read_level(void)
+static level_t read_level(void)
 {
     char v[32];
-    int n;
-    if (read_value(level_path, v, sizeof v) == 0 && (n = parse_level(v)) > 0) return n;
-    return LEVEL_MAX; /* MaxEco 1.1 saved no level and had only this one */
+    level_t n;
+    if (read_value(level_path, v, sizeof v) != 0) return LEVEL_MAX; /* MaxEco 1.1 */
+    if ((n = parse_level(v)) > 0) return n;
+    return -1; /* malformed data must never become maximum savings */
 }
 
-static int write_level(int level)
+static int write_level(level_t level)
 {
     char tmp[320];
     snprintf(tmp, sizeof tmp, "%s.tmp", level_path);
     FILE *f = fopen(tmp, "we");
     if (!f) return -1;
     fchmod(fileno(f), 0644);
-    char text[24];
+    char text[32];
     format_profile(text, level);
     fprintf(f, "%s\n", text);
     if (fclose(f) != 0 || rename(tmp, level_path) != 0) {
@@ -877,7 +964,7 @@ static void build_plan(struct profile p)
     if (p.v[CPU]) plan_cpu(p.v[CPU]);
     if (p.v[GPU]) plan_gpu(p.v[GPU]);
     if (p.v[DDR]) plan_memory(p.v[DDR]);
-    if (p.v[NVME]) plan_nvme();
+
     if (p.v[FANS]) plan_fans();
 }
 
@@ -888,7 +975,7 @@ static int capabilities(void)
         struct profile p = {{0}};
         p.v[i] = i < NVME ? 100 : 1;
         build_plan(p);
-        int supported = nplan > 0;
+        int supported = i == NVME ? drives(0, NULL, 0) > 0 : nplan > 0;
         if (i == GPU && !supported && nv_open()) {
             supported = nv_count() > 0;
             nv_close();
@@ -920,6 +1007,14 @@ static int snapshot(void)
 static int release_unused(struct profile keep)
 {
     int before = failures, count = 0;
+    if (saved_drive && keep.v[NVME] != saved_drive) {
+        struct drive prev;
+        if (restore_on && drives(saved_drive, &prev, 0)) {
+            if (drive_mode(&prev, "on")) failures++;
+            close(prev.fd);
+        }
+        saved_drive = 0;
+    }
     if (!keep.v[GPU] && nv_active) {
         if (!nv.lib) failures++;
         else nv_restore();
@@ -951,23 +1046,26 @@ static int cmd_save(void)
     return r != 0;
 }
 
-static void print_level(int level)
+static void print_level(level_t level)
 {
-    char text[24];
+    char text[32];
     format_profile(text, level);
     printf("level: %s%s\n", text, level > 100 ? "" : " %");
 }
 
-static int cmd_level(int level)
+static int cmd_level(level_t level)
 {
+    if (level <= 0) return 1;
     struct profile p = unpack_profile(level);
     if (state_exists() && load_state() < 0) return 1;
     if (p.v[GPU] || nv_active) nv_open();
     build_plan(p);
+    struct drive disk = {0};
     if (level > LEVEL_MAX) {
         int found[COMPONENTS] = {0};
         for (int i = 0; i < nplan; i++)
             if (plan[i].val[0]) found[component_of(plan[i].path)] = 1;
+        if (p.v[NVME]) found[NVME] = drives(p.v[NVME], &disk, 0);
         if (p.v[GPU] && nv_count()) found[GPU] = 1;
         for (int i = 0; i < COMPONENTS; i++) {
             if (p.v[i] && !found[i]) {
@@ -977,9 +1075,17 @@ static int cmd_level(int level)
         }
     }
     if (release_unused(p)) return 1;
+    if (disk.key && !saved_drive) {
+        saved_drive = disk.key;
+        restore_on = !strcmp(disk.mode, "on");
+    }
     nv_pending = p.v[GPU] && nv.lib;
     if (snapshot()) return 1;
     if (write_level(level)) return 1;
+    if (disk.key) {
+        if (drive_mode(&disk, "auto")) failures++;
+        close(disk.fd);
+    }
     apply_plan();
     check_fans();
     if (p.v[GPU] && nv_active && nv.lib) {
@@ -1017,7 +1123,9 @@ static int cmd_status(void)
         printf("level: 0 %% (Normal)\n");
         return 0;
     }
-    print_level(read_level());
+    level_t current = read_level();
+    if (current > 0) print_level(current);
+    else puts("invalid saved profile");
     puts("saved settings:");
     char line[512];
     while (fgets(line, sizeof line, f))
@@ -1039,6 +1147,7 @@ int main(int argc, char **argv)
     snprintf(tmp_path, sizeof tmp_path, "%s/state.tmp", rundir);
     snprintf(level_path, sizeof level_path, "%s/level", rundir);
     const char *cmd = argc > 1 ? argv[1] : "", *arg = argc > 2 ? argv[2] : "";
+    if (!strcmp(cmd, "drives")) { drives(0, NULL, 1); return 0; }
     if (!strcmp(cmd, "capabilities")) {
         if (state_exists()) load_state();
         return capabilities();

@@ -1,6 +1,8 @@
 # MaxEco
 
-**Escolha um nível geral na bandeja ou abra Hardware Controls… para limitar só o que você escolher.**
+**Abra o MaxEco pelo menu de aplicativos para ver o painel Qt.** A bandeja mantém os atalhos de economia. No terminal, `maxeco --show` abre o painel mesmo quando o ícone já está rodando. O início automático no login mantém só a bandeja.
+
+Ao abrir o painel, o MaxEco consulta em paralelo as branches `updates` do [GitHub](https://github.com/Kxinha/MaxEco/tree/updates) e do [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/updates). Se houver uma versão mais nova, a janela Qt oferece **Atualizar agora** ou **Mais tarde**. O app baixa o pacote da distro, confere o SHA256 e solicita a autorização do sistema para instalá-lo. Feche o painel para a bandeja reiniciar com a nova versão. A verificação diária da bandeja é opcional e independente da consulta ao abrir o painel.
 
 [English](README.md)
 
@@ -36,12 +38,12 @@ O painel em português ou inglês só roda enquanto está aberto. **Só este** z
 | CPU | Limita a frequência máxima e ajusta a política de energia. |
 | GPU | Aplica os limites disponíveis nas placas AMD e NVIDIA em conjunto. Inclui a VRAM quando a NVIDIA oferece esse controle. |
 | RAM | Limita a frequência do controlador de memória aos passos publicados pelo driver em [devfreq](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-devfreq). Só aparece habilitado em controladores compatíveis. Não limita a quantidade de RAM disponível. |
-| SSD | Permite [economia em repouso](https://docs.kernel.org/power/runtime_pm.html) em controladores NVMe PCIe locais com suporte. Se já estiver em `auto`, não há economia adicional com essa opção. O driver decide quando economizar. A velocidade de leitura e gravação continua livre. |
+| SSD | Escolha **um controlador NVMe PCIe** pelo modelo, nome e final do número de série. A opção permite [economia em repouso](https://docs.kernel.org/power/runtime_pm.html) para esse controlador e todos os seus namespaces. Não limita velocidade nem altera HDs ou SSDs SATA. O modo `auto` já permite essa economia. |
 | Ventoinhas | Aplica a curva de temperatura descrita abaixo em chips compatíveis. |
 
 O perfil personalizado desativa a rodinha e não aciona a opção de 60 Hz. Para voltar ao modo geral, escolha um percentual na bandeja. RAM e SSD só entram por escolha explícita. O ícone acompanha o maior ajuste e a dica mostra os componentes escolhidos. Ao retirar um componente do perfil, o MaxEco restaura os valores que salvou quando você o ativou. Cada nova ativação registra os valores atuais. A retomada e o próximo login mantêm a seleção.
 
-Sem Qt 6 Widgets, use os níveis gerais ou o comando `systemctl start maxeco-level@c0.80.0.0.0.service` para aplicar 80% só na GPU. A ordem é CPU, GPU e RAM (0 a 100), NVMe e ventoinhas (0 ou 1). Use `systemctl stop maxeco.service` para desfazer. Os comandos externos não gravam o perfil de login.
+Sem Qt 6 Widgets, use os níveis gerais ou o comando `systemctl start maxeco-level@c0.80.0.0.0.service` para aplicar 80% só na GPU. A ordem é CPU, GPU e RAM (0 a 100), NVMe (0 ou o identificador de 12 dígitos de `/usr/lib/maxeco/maxeco-helper drives`) e ventoinhas (0 ou 1). Use `systemctl stop maxeco.service` para desfazer. Os comandos externos não gravam o perfil de login.
 
 ## Níveis gerais
 
@@ -92,7 +94,7 @@ A bandeja é escrita em C **sem nenhuma biblioteca C**, com chamadas de sistema 
 
 | | |
 |---|---|
-| Memória (RSS, PSS e privada são iguais) | 76 KiB (teste em Podman) |
+| Memória (RSS, PSS e privada são iguais) | 72–76 KiB (teste em Podman) |
 | CPU parado | 0 (dorme em `ppoll()` e só acorda quando a bandeja do sistema fala com ele) |
 | Vezes que acorda parado | 0 (medido no ícone rodando, por 3 minutos, 0 trocas de contexto e 0 ns de CPU) |
 
@@ -112,7 +114,7 @@ A janela de atualização é um programinha em Qt 6 que só roda durante a atual
 curl -fsSL https://raw.githubusercontent.com/Kxinha/MaxEco/main/install.sh | bash
 ```
 
-O instalador pega o pacote da sua distro na última release, só instala se o sha256 bater com o `SHA256SUMS` da release, e usa o gerenciador de pacotes da própria distro (pacman, apt, dnf, zypper ou rpm-ostree). Ele pede a senha uma vez, pelo sudo no terminal ou pela janela de senha do desktop, e depois abre o ícone na bandeja. Rodar de novo atualiza o MaxEco e mantém o nível que estava ligado.
+O instalador pega o pacote da sua distro no canal de atualizações, só instala se o sha256 bater com o `SHA256SUMS` do canal, e usa o gerenciador de pacotes da própria distro (pacman, apt, dnf, zypper ou rpm-ostree). Ele pede a senha uma vez, pelo sudo no terminal ou pela janela de senha do desktop, e depois abre o ícone na bandeja. Rodar de novo atualiza o MaxEco e mantém o nível que estava ligado.
 
 As opções vão do lado do bash, por exemplo `curl -fsSL .../install.sh | MAXECO_MIRROR=gitlab bash`:
 
@@ -123,7 +125,7 @@ As opções vão do lado do bash, por exemplo `curl -fsSL .../install.sh | MAXEC
 | `MAXECO_FORMAT=deb` | força o tipo de pacote (`arch`, `deb` ou `rpm`) |
 | `MAXECO_NO_START=1` | não abre o ícone na bandeja no final |
 
-Ou baixe o pacote você mesmo em [Releases](https://github.com/Kxinha/MaxEco/releases/latest):
+Ou baixe o pacote você mesmo em [canal de atualizações](https://github.com/Kxinha/MaxEco/tree/updates):
 
 | Distro | Arquivo | Instalar | Remover |
 |---|---|---|---|
@@ -133,7 +135,7 @@ Ou baixe o pacote você mesmo em [Releases](https://github.com/Kxinha/MaxEco/rel
 | openSUSE | `maxeco-1.5.0-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.0-1.x86_64.rpm` | `sudo zypper remove maxeco` |
 | Bazzite, Silverblue, Kinoite | `maxeco-1.5.0-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.0-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
 
-O `SHA256SUMS` da mesma release tem o checksum de cada arquivo. Remover o pacote volta pro 0 % antes.
+O `SHA256SUMS` do mesmo canal tem o checksum de cada arquivo. Remover o pacote volta pro 0 % antes.
 
 Da fonte (qualquer distro, é também como os pacotes são feitos):
 

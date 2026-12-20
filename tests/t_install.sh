@@ -57,11 +57,11 @@ SUM() { awk -v p="$1" '$2 ~ p {print $1}' "$DIST/SHA256SUMS"; }
 # Arch, latest release from GitHub, tray not running, Wayland session
 run arch $ALL pacman dpkg rpm dnf -- WAYLAND_DISPLAY=wayland-0
 check "arch: exit 0" "$(cat "$T/arch.rc")" 0
-has "arch: SHA256SUMS of the latest GitHub release" "curl https://github.com/Kxinha/MaxEco/releases/latest/download/SHA256SUMS" "$T/arch.log"
-has "arch: the pacman package" "releases/latest/download/maxeco-" "$T/arch.log"
+has "arch: SHA256SUMS of the latest GitHub release" "curl https://raw.githubusercontent.com/Kxinha/MaxEco/updates/SHA256SUMS" "$T/arch.log"
+has "arch: the pacman package" "updates/maxeco-" "$T/arch.log"
 has "arch: pacman -U through sudo" "sudo pacman -U --noconfirm /" "$T/arch.log"
 check "arch: the installed file is the released one" "$(cat "$T/arch.log.sha")" "$(SUM 'pkg\\.tar\\.zst$')"
-has "arch: tray started" "setsid -f /usr/bin/maxeco" "$T/arch.log"
+has "arch: tray started" "setsid -f /usr/bin/maxeco --show" "$T/arch.log"
 hasnt "arch: nothing killed" "pkill" "$T/arch.log"
 
 # Debian: no pacman, apt-get + dpkg (rpm also present as a tool)
@@ -88,7 +88,7 @@ run ver $ALL pacman -- MAXECO_VERSION=v1.2.0 MAXECO_NO_START=1
 has "version: GitHub tag URL" "curl https://github.com/Kxinha/MaxEco/releases/download/v1.2.0/SHA256SUMS" "$T/ver.log"
 hasnt "version: MAXECO_NO_START" "setsid" "$T/ver.log"
 run gl $ALL pacman -- MAXECO_MIRROR=gitlab MAXECO_NO_START=1
-has "gitlab: latest permalink" "curl https://gitlab.com/kxinha/MaxEco/-/releases/permalink/latest/downloads/SHA256SUMS" "$T/gl.log"
+has "gitlab: latest permalink" "curl https://gitlab.com/kxinha/MaxEco/-/raw/updates/SHA256SUMS" "$T/gl.log"
 run glv $ALL pacman -- MAXECO_MIRROR=gitlab MAXECO_VERSION=1.2.0 MAXECO_NO_START=1
 has "gitlab: tag URL" "curl https://gitlab.com/kxinha/MaxEco/-/releases/v1.2.0/downloads/maxeco-" "$T/glv.log"
 
@@ -101,7 +101,7 @@ hasnt "no terminal: not sudo" "sudo pacman" "$T/pk.log"
 echo 1 > "$T/up.pgrep"
 run up $ALL pacman -- WAYLAND_DISPLAY=wayland-0
 has "update: old tray ended with SIGTERM" "pkill -TERM -x -u" "$T/up.log"
-has "update: new tray started" "setsid -f /usr/bin/maxeco" "$T/up.log"
+has "update: new tray started" "setsid -f /usr/bin/maxeco --show" "$T/up.log"
 has "update: says it restarted" "restarting the tray icon" "$T/up.out"
 
 # no graphical session: only a hint

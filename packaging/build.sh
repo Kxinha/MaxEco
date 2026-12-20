@@ -6,6 +6,7 @@
 #   maxeco_V-1_amd64.deb            Debian, Ubuntu and derivatives (apt install ./)
 #   maxeco-V-1.x86_64.rpm           Fedora, openSUSE and the rest (dnf / zypper)
 #   install.sh                      the curl installer, same as in the repository
+#   VERSION                        checked on GitHub and GitLab by the Qt updater
 #   SHA256SUMS                      checked by install.sh before installing
 #
 #   packaging/build.sh              everything this machine can build
@@ -230,5 +231,6 @@ build_rpm() {
 for f in "${FORMATS[@]}"; do "build_$f"; done
 
 install -m755 "$TOP/install.sh" "$DIST/install.sh"
+printf "%s\n" "$VERSION" > "$DIST/VERSION"
 ( cd "$DIST" && sha256sum -- * > "$WORK/SHA256SUMS" && mv "$WORK/SHA256SUMS" SHA256SUMS )
 msg "sums    SHA256SUMS"

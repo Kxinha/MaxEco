@@ -1,13 +1,13 @@
 #!/bin/sh
-# Looks for a new release of MaxEco, offers it and installs it. The tray icon
+# Looks for a new package of MaxEco, offers it and installs it. The tray icon
 # runs this: from its menu, and once a day with --auto (quiet unless there is
 # something new).
 #
-#   update.sh [--auto] VERSION PROGRAM
+#   update.sh [--auto|--open] VERSION PROGRAM
 #
 #   VERSION  the version that is running      PROGRAM  path of the running tray icon
 #
-# The download must match the SHA256SUMS of the release, otherwise nothing is
+# The download must match the SHA256SUMS of the selected mirror, otherwise nothing is
 # touched. Ends with 10 when a new version was installed and the tray icon has to
 # start again.
 set -u
@@ -16,7 +16,14 @@ APP="MaxEco" PKG="maxeco" ICON="maxeco"
 GITHUB="Kxinha/MaxEco" GITLAB="kxinha/MaxEco"
 
 auto=no
-[ "${1:-}" = --auto ] && { auto=yes; shift; }
+case "${1:-}" in
+    --auto) auto=yes; shift ;;  # daily in the tray
+    --open) auto=open; shift ;; # every explicit opening of the window
+esac
+pt=no
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pt*) pt=yes ;; esac
+github="https://raw.githubusercontent.com/$GITHUB/updates"
+gitlab="https://gitlab.com/$GITLAB/-/raw/updates"
 have="${1:?version}" program="${2:?program}"
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/$PKG"
@@ -78,17 +85,20 @@ die() { # die TEXT [HEADING]
 }
 
 ask() { # Update now or Later
-    if [ "$auto" = no ]; then
+    if [ "$pt" = yes ]; then
+        qt ask "Atualização disponível" "O $APP $new está disponível. Você usa a versão $have." \
+            --from "$have" --to "$new" --yes "Atualizar agora" --no "Mais tarde"
+    else
         qt ask "Update available" "$APP $new is out. You have $have." --from "$have" --to "$new" \
             --yes "Update now" --no Later
-        case $? in 0) return 0 ;; 1) return 1 ;; esac
     fi
-    if [ "$auto" = no ] && has kdialog; then
+    case $? in 0) return 0 ;; 1) return 1 ;; esac
+    if has kdialog; then
         kdialog --title "$APP" --icon "$ICON" --yes-label "Update now" --no-label Later --yesno "$1" >/dev/null 2>&1
-    elif [ "$auto" = no ] && has zenity; then
+    elif has zenity; then
         zenity --question --title="$APP" --no-markup --ok-label="Update now" --cancel-label=Later --text="$1" >/dev/null 2>&1
-    elif [ "$auto" = no ] && ! has notify-send; then
-        return 0    # it was asked for in the menu
+    elif ! has notify-send; then
+        return 1
     else
         [ "$(notify-send -a "$APP" -i "$ICON" -t 20000 -A "go=Update now" "$APP" "$1" 2>/dev/null)" = go ]
     fi
@@ -97,9 +107,11 @@ ask() { # Update now or Later
 # The window that stays open while the new version downloads and installs; step TEXT
 # changes its line. Without it, one notification says the download started.
 progress() {
+    heading="Updating $APP" downloading="Downloading $new…"
+    if [ "$pt" = yes ]; then heading="Atualizando o $APP"; downloading="Baixando $new…"; fi
     if [ -n "$dialog" ] && mkfifo "$tmp/progress" 2>/dev/null; then
-        "$dialog" progress --app "$APP" --icon "$ICON" --desktop "$PKG" --heading "Updating $APP" \
-            --text "Downloading $new…" --from "$have" --to "$new" <"$tmp/progress" >/dev/null 2>&1 &
+        "$dialog" progress --app "$APP" --icon "$ICON" --desktop "$PKG" --heading "$heading" \
+            --text "$downloading" --from "$have" --to "$new" <"$tmp/progress" >/dev/null 2>&1 &
         prog=$!
         exec 3>"$tmp/progress"
     else
@@ -108,12 +120,20 @@ progress() {
 }
 step() { if showing; then printf 'text %s\n' "$1" >&3; fi; }
 
+# Read both update branches concurrently. A missing or stale mirror cannot
+# hide a newer version. No executable code is taken from the version file.
+fetch_version() {
+    curl -fsSL --proto '=https' --max-time 12 --max-filesize 128 "$1/VERSION" >"$2" 2>/dev/null || : >"$2"
+}
+
 latest() {
-    v=$(curl -fsSIL --max-time 30 -o /dev/null -w '%{url_effective}' "https://github.com/$GITHUB/releases/latest" 2>/dev/null \
-        | sed -n 's|.*/tag/v\([0-9.]*\)$|\1|p')
-    [ -n "$v" ] || v=$(curl -fsSL --max-time 30 "https://gitlab.com/api/v4/projects/$(echo "$GITLAB" | sed 's|/|%2F|')/releases/permalink/latest" 2>/dev/null \
-        | sed -n 's|.*"tag_name":"v\([0-9.]*\)".*|\1|p')
-    echo "$v"
+    fetch_version "$github" "$tmp/github" &
+    gh_pid=$!
+    fetch_version "$gitlab" "$tmp/gitlab" &
+    gl_pid=$!
+    wait "$gh_pid"
+    wait "$gl_pid"
+    grep -hEx '[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}' "$tmp/github" "$tmp/gitlab" | sort -V | tail -1
 }
 
 # arch, deb, rpm, appimage or home: how this copy got here
@@ -163,7 +183,7 @@ put() { # put KIND FILE
             elif has dnf; then as_root dnf install -y "$2"
             elif has zypper; then as_root zypper --non-interactive install --allow-unsigned-rpm "$2"
             else as_root yum install -y "$2"; fi ;;
-        *) die "This copy was not installed by a package. Get the new version at https://github.com/$GITHUB/releases/latest" ;;
+        *) die "This copy was not installed by a package. Use the package installer from https://github.com/$GITHUB" ;;
     esac
 }
 
@@ -173,34 +193,40 @@ main() {
         [ -z "$(find "$cache/update-check" -mmin -1200 2>/dev/null)" ] || exit 0
     fi
     if ! has curl; then
-        [ "$auto" = yes ] || die "curl is not installed, so the update cannot be downloaded." "Could not check for updates"
+        [ "$auto" != no ] || die "curl is not installed, so the update cannot be downloaded." "Could not check for updates"
         exit 1
     fi
+    tmp=$(mktemp -d) || exit 1
     new=$(latest)
     if [ -z "$new" ]; then
-        [ "$auto" = yes ] || die "Is the internet working? GitHub and GitLab did not answer." "Could not check for updates"
+        [ "$auto" != no ] || die "Is the internet working? GitHub and GitLab did not answer." "Could not check for updates"
         exit 1
     fi
     mkdir -p "$cache" && : >"$cache/update-check"
     if [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | tail -n 1)" = "$have" ]; then
-        [ "$auto" = yes ] || say "You have the latest version" "$APP $have is the newest release."
+        [ "$auto" != no ] || say "You have the latest version" "$APP $have is the newest release."
         exit 0
     fi
     ask "$APP $new is out. You have $have." || exit 0
 
     kind=$(kind)
     [ "$kind" != none ] || die "This copy was not installed by a package, so it cannot update itself.
-Get the new version at https://github.com/$GITHUB/releases/latest"
-    tmp=$(mktemp -d) && chmod 755 "$tmp" || die "No room for the download."
+Use the package installer from https://github.com/$GITHUB"
+    chmod 755 "$tmp" || die "No room for the download."
     progress
     file=
-    for base in "https://github.com/$GITHUB/releases/download/v$new" \
-                "https://gitlab.com/$GITLAB/-/releases/v$new/downloads"; do
-        curl -fsSL --max-time 60 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || continue
+    for base in "$github" "$gitlab"; do
+        if [ "$base" = "$github" ]; then source=github; else source=gitlab; fi
+        grep -Fxq "$new" "$tmp/$source" || continue
+        curl -fsSL --proto '=https' --max-time 30 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || continue
         file=$(sed -n 's|^[0-9a-f]\{64\}  *[*]\{0,1\}\(\./\)\{0,1\}\([^/ ]*\)$|\2|p' "$tmp/SHA256SUMS" \
                | grep -E "^$(pattern "$kind")\$" | head -n 1)
         [ -n "$file" ] || continue
-        curl -fsSL -o "$tmp/$file" "$base/$file" && break
+        case "$file" in
+            maxeco-"$new"-*|maxeco_"$new"-*) ;;
+            *) file=; continue ;;
+        esac
+        curl -fsSL --proto '=https' --max-time 120 -o "$tmp/$file" "$base/$file" && break
         file=
     done
     [ -n "$file" ] || die "Could not download the new version."
@@ -208,9 +234,13 @@ Get the new version at https://github.com/$GITHUB/releases/latest"
     got=$(sha256sum "$tmp/$file" | cut -d' ' -f1)
     [ -n "$want" ] && [ "$want" = "$got" ] || die "The downloaded file does not match its SHA256, nothing was installed."
     chmod 644 "$tmp/$file"
-    step "Installing… the system asks for your password once."
+    if [ "$pt" = yes ]; then step "Instalando… Confirme a instalação no sistema."
+    else step "Installing… Confirm the installation in the system dialog."; fi
     put "$kind" "$tmp/$file"
-    if showing; then say "$APP $new is installed" "It starts again by itself."; else note "Version $new is installed."; fi
+    if showing; then
+        if [ "$pt" = yes ]; then say "$APP $new instalado" "O MaxEco reinicia automaticamente assim que o painel estiver fechado."
+        else say "$APP $new is installed" "MaxEco restarts automatically once the panel is closed."; fi
+    else note "Version $new is installed."; fi
     exit 10
 }
 

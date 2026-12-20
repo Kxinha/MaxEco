@@ -160,11 +160,11 @@ def screens():
 proc = None
 
 
-def launch(extra=None):
+def launch(extra=None, args=()):
     global proc
     e = dict(env)
     e.update(extra or {})
-    proc = subprocess.Popen([BIN], env=e, stderr=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([BIN, *args], env=e, stderr=subprocess.PIPE, text=True)
     return proc
 
 
@@ -495,7 +495,11 @@ launch({"MAXECO_CONTROLS": editor})
 spin(lambda: registered[-1] != name)
 name = item()
 open(LOG, "w").close()
-click(CONTROLS)
+check("tray start probes for updates", spin(lambda: os.path.exists(ULOG) and "--auto" in open(ULOG).read()), True)
+time.sleep(.1)
+opened = subprocess.run([BIN, "--show"], env=env, timeout=4)
+check("launcher forwards to running tray", opened.returncode, 0)
+check("window checks for updates", spin(lambda: "--open" in open(ULOG).read()), True)
 check("GPU only", settled(80) and level_now(), "c0.80.0.0.0")
 check("custom indicator", states()["Hardware Controls…"], 1)
 check("custom tooltip", prop("ToolTip")[3], "Custom limits\nGPU 80%")
@@ -516,6 +520,18 @@ check("off clears profile", settled(0) and saved(), "0\n")
 click(QUIT)
 proc.wait(5)
 
+launch({"MAXECO_CONTROLS": editor}, ("--show",))
+spin(lambda: registered[-1] != name)
+name = item()
+check("cold launch opens Qt", settled(80) and level_now(), "c0.80.0.0.0")
+with open(editor, "w") as f:
+    f.write('#!/bin/sh\necho c100.100.100.999999999999.1\n')
+click(CONTROLS)
+check("full disk identity survives systemctl and login state", settled(100) and saved(), "c100.100.100.999999999999.1\n")
+check("custom 100 never changes screens", screens(), ORIGINAL)
+click(QUIT)
+proc.wait(5)
+
 # ------------------------------------------------------------- update
 launch()
 spin(lambda: registered[-1] != name)
@@ -526,8 +542,10 @@ click(DAILY)
 check("daily check off", spin(lambda: os.path.exists(NODAILY)) and states()["Check for Updates Every Day"], 0)
 click(DAILY)
 check("daily check on again", spin(lambda: not os.path.exists(NODAILY)) and states()["Check for Updates Every Day"], 1)
+time.sleep(.1)
+open(ULOG, "w").close()
 click(UPDATE)
-check("update runs the script", spin(lambda: os.path.exists(ULOG)) and open(ULOG).read(), f"{version} {BIN}\n")
+check("update runs the script", spin(lambda: os.path.getsize(ULOG)) and open(ULOG).read(), f"{version} {BIN}\n")
 click(L(MAX))
 settled(MAX)
 open(LOG, "w").close()

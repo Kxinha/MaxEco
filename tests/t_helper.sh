@@ -190,12 +190,21 @@ B=$T/root/sys/class/devfreq/ff00.gpu
 cp -a "$M" "$B"
 N=$T/root/sys/class/nvme/nvme0
 mk $N/transport pcie
+mk $N/model "Example 1TB"
+mk $N/serial SN-A1234
 mk $N/device/power/control on
 mk $N/device/power/runtime_status active
 cp -a "$N" "${N%0}1"
 mk ${N%0}1/transport tcp
+N2=${N%0}2
+cp -a "$N" "$N2"
+mk $N2/serial SN-B5678
+ID=$($HELPER drives | awk '$2=="nvme0"{print $1}')
+ID2=$($HELPER drives | awk '$2=="nvme2"{print $1}')
+check "two local drives, distinct identifiers" "$(test -n "$ID" && test -n "$ID2" && test "$ID" != "$ID2" && echo yes)" yes
+check "remote NVMe excluded" "$($HELPER drives | wc -l)" 2
 check "capabilities" "$($HELPER capabilities | paste -sd ' ')" "1 1 1 1 1"
-for bad in c0.0.0.0.0 c-1.0.0.0.0 c1.2.3.0 c101.0.0.0.0 c0.00.3.0.1 c0.0.0.2.0 c0.1.1.1.1x; do
+for bad in c0.0.0.0.0 c0.0.0.1.0 c0.0.0.9999999999999.0 c-1.0.0.0.0 c1.2.3.0 c101.0.0.0.0 c0.00.3.0.1 c0.0.0.2.0 c0.1.1.1.1x; do
   $HELPER level "$bad" 2>/dev/null; check "$bad rejected" "$?" 2
 done
 $HELPER prepare
@@ -208,14 +217,30 @@ check "CPU only releases GPU" "$(cat $C/policy0/scaling_max_freq) $(cat $A/power
 mk $A/power1_cap 177000000
 $HELPER level c0.0.50.0.0
 check "RAM only, latest CPU baseline" "$(cat $M/max_freq) $(cat $B/max_freq) $(cat $C/policy0/scaling_max_freq)" "800000000 0 3000000"
-$HELPER level c0.0.100.1.0
+$HELPER level c0.0.100.$ID.0
 check "RAM + PCIe only" "$(cat $M/max_freq) $(cat $N/device/power/control) $(cat ${N%0}1/device/power/control)" "400000000 auto on"
 mk $M/max_freq 0
 $HELPER resume
-check "resume custom" "$(cat $M/max_freq) $(lvl)" "400000000 c0.0.100.1.0"
-$HELPER level c0.0.0.1.0
+check "resume custom" "$(cat $M/max_freq) $(lvl)" "400000000 c0.0.100.$ID.0"
+$HELPER level c0.0.0.$ID.0
+check "second controller left alone" "$(cat $N2/device/power/control)" on
 check "NVMe only" "$(cat $M/max_freq) $(cat $N/device/power/control)" "0 auto"
+$HELPER level c0.0.0.$ID2.0
+check "switching drives restores first" "$(cat $N/device/power/control) $(cat $N2/device/power/control)" "on auto"
+mv "$N2" "$T/unplugged"
+cp -a "$N" "$N2"
+mk $N2/serial SN-C9012
+$HELPER resume
+check "absent disk not replaced by a different serial" "$? $(cat $N2/device/power/control)" "1 on"
+mv "$T/unplugged" "${N%0}3"
+mk ${N%0}3/device/power/control on
+$HELPER resume
+check "renumbered controller follows serial" "$(cat $N2/device/power/control) $(cat ${N%0}3/device/power/control)" "on auto"
 $HELPER off
+check "off targets the same serial" "$(cat ${N%0}3/device/power/control)" on
+mk $N2/serial SN-A1234
+$HELPER level c0.0.0.$ID.0
+check "ambiguous controller rejected" "$? $(cat $N/device/power/control) $(cat $N2/device/power/control)" "1 on on"
 check "off preserves external GPU change" "$(cat $A/power1_cap) $(cat $N/device/power/control)" "177000000 on"
 $HELPER level 100
 check "global leaves NVMe and DDR alone" "$(cat $M/max_freq) $(cat $N/device/power/control)" "0 on"

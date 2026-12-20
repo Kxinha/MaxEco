@@ -25,6 +25,8 @@
 #define MENU_PATH "/MenuBar"
 #define STATE_FILE_DEFAULT "/run/maxeco/state"
 #define LEVEL_FILE_DEFAULT "/run/maxeco/level"
+#define APP_BUS "com.kxinha.MaxEco"
+static int show_pending;
 #define WATCHER "org.kde.StatusNotifierWatcher"
 #define UPDATE_DEFAULT "/usr/lib/maxeco/update.sh"
 #define KSCREEN_DEFAULT "/usr/bin/kscreen-doctor"
@@ -43,8 +45,9 @@ static const char *const level_label[NSTEPS] = {"0% Off", "10%", "20%", "30%", "
 static struct db_conn sess;
 static unsigned char rep_buf[8192], sig_buf[1024];
 static char sni_name[64];
-static int level, want, busy, want_quit, autostart_on, hz60, scroll_acc;
-static int child_pid, child_target;
+static level_t level, want, child_target;
+static int busy, want_quit, autostart_on, hz60, scroll_acc;
+static int child_pid;
 static const char *controls_path = "/usr/lib/maxeco/controls";
 static int controls_pid, controls_fd, controls_cancelled;
 static int update_pid, restart_wanted, daily;
@@ -113,7 +116,7 @@ static int write_file(const char *path, const char *text)
 static int read_int(const char **p);
 
 /* "50", or the words of MaxEco 1.3 and older ("on" = 1.1); -1 when none */
-static int parse_level(const char *b)
+static level_t parse_level(const char *b)
 {
     if (*b == 'c') return parse_profile(b);
     if (rt_startswith(b, "eco")) return LV_ECO;
@@ -126,27 +129,27 @@ static int parse_level(const char *b)
 }
 
 /* the level in use: from the root helper's files */
-static int actual_level(void)
+static level_t actual_level(void)
 {
     char b[32];
-    int v;
+    level_t v;
     if (!rt_exists(STATE_FILE)) return LV_NORMAL;
     if (read_small(LEVEL_FILE, b, sizeof b) > 0 && (v = parse_level(b)) > 0) return v;
     return LV_MAX; /* saved settings without a level: MaxEco 1.1 */
 }
 
 /* the level chosen by the user, applied again at the next login */
-static int saved_level(void)
+static level_t saved_level(void)
 {
     char b[32];
-    int v;
+    level_t v;
     if (read_small(p_state, b, sizeof b) > 0 && (v = parse_level(b)) >= 0) return v;
     return LV_NORMAL;
 }
 
-static void save_level(int l)
+static void save_level(level_t l)
 {
-    char text[24];
+    char text[32];
     if (!*p_state) return;
     format_profile(text, l);
     rt_size len = rt_strlen(text);
@@ -653,16 +656,16 @@ static void quit_now(void)
 }
 
 /* Normal stops maxeco.service (everything goes back), the others start
- * their level unit, which first starts maxeco.service (saves the settings) */
-static void start_level(int target)
+ * their level unit, which first starts maxeco.service (restores on stop) */
+static void start_level(level_t target)
 {
-    char unit[48];
+    char unit[64];
     struct rt_sb u;
     if (busy) return;
     sb_init(&u, unit, sizeof unit);
     if (target == LV_NORMAL) sb_add(&u, "maxeco.service");
     else {
-        char text[24];
+        char text[32];
         format_profile(text, target);
         sb_add(&u, "maxeco-level@"), sb_add(&u, text), sb_add(&u, ".service");
     }
@@ -678,7 +681,7 @@ static void start_level(int target)
 }
 
 /* the user picked a level; while a switch runs, only the last pick counts */
-static void go(int target)
+static void go(level_t target)
 {
     if (want_quit) return;
     want = target;
@@ -688,7 +691,7 @@ static void go(int target)
 
 static void child_done(int ok)
 {
-    int target = child_target;
+    level_t target = child_target;
     child_pid = 0, busy = 0;
     level = actual_level();
     int reached = ok && level == target;
@@ -735,7 +738,7 @@ static void run_update(int quiet)
     int n = 0;
     if (update_pid > 0 || !rt_exists(update_path)) return;
     argv[n++] = (char *)update_path;
-    if (quiet) argv[n++] = "--auto";
+    if (quiet) argv[n++] = quiet == 2 ? "--open" : "--auto";
     argv[n++] = MAXECO_VERSION;
     argv[n++] = self_exe;
     argv[n] = 0;
@@ -765,12 +768,15 @@ static void restart(void)
 static void open_controls(void)
 {
     int f[2];
-    if (controls_pid > 0 || busy || want_quit) return;
+    if (want_quit || controls_pid > 0) return;
+    if (busy) { show_pending = 1; return; }
+    show_pending = 0;
+    run_update(2);
     if (rt_pipe(f) < 0) return;
     int pid = rt_fork();
     if (!pid) {
         unsigned long none = 0;
-        char current[24];
+        char current[32];
         format_profile(current, level);
         char *args[] = {(char *)controls_path, current, 0};
         rt_sigmask(RT_SIG_SETMASK, &none);
@@ -803,7 +809,7 @@ static void controls_done(int st)
         return;
     }
     text[n] = 0;
-    int next = parse_profile(text);
+    level_t next = parse_profile(text);
     if (next >= 0) go(next);
 }
 
@@ -881,7 +887,8 @@ static void on_click(int id)
 static int sync_state(void)
 {
     if (busy) return 0;
-    int now = actual_level(), changed = autostart_enabled() != autostart_on;
+    level_t now = actual_level();
+    int changed = autostart_enabled() != autostart_on;
     autostart_on = autostart_enabled();
     if (now != level || want != level) {
         level = want = now;
@@ -1210,7 +1217,10 @@ static void handle_call(struct db_msg *m)
         for (int i = 0; i < 7; i++) rt_write_all(2, parts[i], rt_strlen(parts[i]));
     }
 
-    if (rt_streq(ifc, "org.freedesktop.DBus.Peer") || (!*ifc && (rt_streq(mb, "Ping") || rt_streq(mb, "GetMachineId")))) {
+    if (rt_streq(ifc, APP_BUS) && rt_streq(mb, "Show") && rt_streq(m->path, "/")) {
+        reply(m, "", 0);
+        open_controls();
+    } else if (rt_streq(ifc, "org.freedesktop.DBus.Peer") || (!*ifc && (rt_streq(mb, "Ping") || rt_streq(mb, "GetMachineId")))) {
         if (rt_streq(mb, "Ping")) {
             reply(m, "", 0);
         } else if (rt_streq(mb, "GetMachineId")) {
@@ -1313,7 +1323,8 @@ int main(int argc, char **argv)
     if (rt_getenv("MAXECO_CONTROLS")) controls_path = rt_getenv("MAXECO_CONTROLS");
     if (rt_getenv("MAXECO_UPDATE")) update_path = rt_getenv("MAXECO_UPDATE");
     debug = rt_getenv("MAXECO_DEBUG") != 0;
-    if (argc > 1) {
+    int show = argc > 1 && rt_streq(argv[1], "--show");
+    if (!show && argc > 1) {
         const char *a = argv[1];
         if (rt_streq(a, "--version")) {
             rt_write_all(1, "maxeco " MAXECO_VERSION "\n", sizeof("maxeco " MAXECO_VERSION "\n") - 1);
@@ -1326,14 +1337,15 @@ int main(int argc, char **argv)
             if (autostart_on || rt_exists(STATE_FILE)) return 0;
             return display_restore() == 0 ? 0 : 1;
         }
-        static const char use[] = "usage: maxeco [--version | --restore-display]\n"
+        static const char use[] = "usage: maxeco [--show | --version | --restore-display]\n"
                                   "Tray switch for the power level. The menu has the levels 0% (off) to\n"
                                   "100% (lowest power), 60 Hz Screens at 100%, Start With System,\n"
                                   "Hardware Controls, Check for Updates and Quit.\n";
         rt_write_all(rt_streq(a, "--help") ? 1 : 2, use, sizeof use - 1);
         return rt_streq(a, "--help") ? 0 : 2;
     }
-    if (!single_instance()) {
+    int first = single_instance();
+    if (!first && !show) {
         rt_log("already running", 0);
         return 0;
     }
@@ -1360,10 +1372,18 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    if (!first) {
+        return db_call(&sess, DB_NO_REPLY, APP_BUS, "/", APP_BUS, "Show", "", 0) ? 0 : 1;
+    }
     struct rt_sb s;
     sb_init(&s, sni_name, sizeof sni_name);
     sb_add(&s, "org.kde.StatusNotifierItem-"), sb_num(&s, (unsigned long)rt_getpid()), sb_add(&s, "-1");
     struct db_w w;
+    dw_init(&w, sig_buf, sizeof sig_buf);
+    dw_str(&w, APP_BUS);
+    dw_u32(&w, 4);
+    db_call(&sess, 0, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "RequestName", "su", &w);
     dw_init(&w, sig_buf, sizeof sig_buf);
     dw_str(&w, sni_name);
     dw_u32(&w, 4); /* DBUS_NAME_FLAG_DO_NOT_QUEUE */
@@ -1379,14 +1399,17 @@ int main(int argc, char **argv)
     autostart_on = autostart_enabled();
     hz60 = *p_hz && rt_exists(p_hz);
     daily = *p_nodaily && !rt_exists(p_nodaily);
-    next_check = rt_now() + 60;
     level = want = actual_level();
-    int saved = saved_level();
+    level_t saved = saved_level();
     if (level != LV_NORMAL) screens_for_level(); /* new login while a level stayed on */
     else if (saved != LV_NORMAL) go(saved);      /* the level chosen before the reboot */
     else display_restore();                      /* the PC was turned off at 100 % with 60 Hz */
 
+    if (show) open_controls();
+    else if (daily) run_update(1);
+    next_check = rt_now() + 24 * 3600;
     for (;;) {
+        if (show_pending && !busy && !want_quit) open_controls();
         struct rt_pollfd f[2] = {{sess.fd, RT_POLLIN, 0}, {sfd, RT_POLLIN, 0}};
         struct rt_timespec idle = {0, 0};
         if (daily) {

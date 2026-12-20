@@ -1,6 +1,8 @@
 # MaxEco
 
-**Choose a preset in the tray or open Hardware Controls… to limit individual components.**
+**Open MaxEco from the application menu to see the Qt panel.** The tray keeps the preset shortcuts. Run `maxeco --show` to open the panel from a terminal, even when the tray is already active. Login autostart opens only the tray.
+
+Opening the panel checks the `updates` branches on [GitHub](https://github.com/Kxinha/MaxEco/tree/updates) and [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/updates) in parallel. If a newer version is available, a Qt window offers **Update now** or **Later**. The app downloads your distro package, checks SHA256 and requests system approval to install. Close the panel for the tray to restart with the new version. Daily background checks are optional and separate from the check on opening.
 
 [Português (BR)](README.pt-BR.md)
 
@@ -18,7 +20,7 @@ The tray menu:
 | **Hardware Controls…** | Opens the Qt 6 panel. Choose **Only this** next to GPU, set a percentage and click **Apply** to limit graphics only. |
 | **60 Hz Screens at 100%** | Off by default. When checked, every screen faster than 60 Hz goes to 60 Hz while 100 % is on. Changing the refresh rate makes the screens go black for a second or two, which is why it is optional |
 | **Start With System** | Starts the tray icon at login. The level that was on when you logged out or shut down is applied again |
-| **Check for Updates** | Downloads the new release, checks its SHA256, installs it and restarts the icon, which keeps the level that is on. **Check for Updates Every Day** does the looking on its own |
+| **Check for Updates** | Downloads the new package, checks its SHA256, installs it and restarts the icon, which keeps the level that is on. **Check for Updates Every Day** does the looking on its own |
 | **Quit** | Always goes back to 0 % first, then closes the program |
 
 The icon fills up with the level: a grey outline at 0 %, a green leaf that fills from the bottom by 10 % per step, fully lit with a glow at 100 %. It never blinks or animates.
@@ -36,12 +38,12 @@ The English or Portuguese panel runs only while open. **Only this** clears other
 | CPU | Limits maximum frequency and adjusts the energy policy. |
 | GPU | Applies available limits to supported AMD and NVIDIA cards together. This includes VRAM clocks on supported NVIDIA cards. |
 | RAM | Limits memory controller frequency to driver-provided [devfreq](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-devfreq) steps on compatible hardware. Available memory capacity stays the same. |
-| SSD | Allows [runtime power management](https://docs.kernel.org/power/runtime_pm.html) on compatible local PCIe NVMe controllers. If already set to `auto`, this has no additional effect. The driver decides when to idle. Read and write speeds remain unrestricted. |
+| SSD | Pick **one PCIe NVMe controller** by model, device name and serial suffix. [Runtime power management](https://docs.kernel.org/power/runtime_pm.html) applies to that controller and all its namespaces. This leaves speed unrestricted and SATA SSDs and hard drives untouched. The `auto` setting already allows idle power saving. |
 | Fans | Enables the temperature curve described below on supported chips. |
 
 Custom profiles disable wheel changes and never trigger 60 Hz. Select a tray percentage to return to global presets. RAM and SSD are opt-in only. The icon follows the highest setting and its tooltip lists the selection. Dropping a component restores the values saved when you enabled it. Enabling it again takes a fresh snapshot. Resume and login retain the selection.
 
-Without Qt 6 Widgets, use presets or run `systemctl start maxeco-level@c0.80.0.0.0.service` for GPU only at 80%. Fields are CPU, GPU and RAM (0 to 100), NVMe and fans (0 or 1). Use `systemctl stop maxeco.service` to undo. External commands leave the saved login profile unchanged.
+Without Qt 6 Widgets, use presets or run `systemctl start maxeco-level@c0.80.0.0.0.service` for GPU only at 80%. Fields are CPU, GPU and RAM (0 to 100), NVMe (0 or the 12-digit ID from `/usr/lib/maxeco/maxeco-helper drives`) and fans (0 or 1). Use `systemctl stop maxeco.service` to undo. External commands leave the saved login profile unchanged.
 
 ## Global presets
 
@@ -92,7 +94,7 @@ The tray program is written in C **without any C library**: its own system calls
 
 | | |
 |---|---|
-| Memory (RSS, PSS and private are all equal) | 76 KiB (Podman test) |
+| Memory (RSS, PSS and private are all equal) | 72–76 KiB (Podman test) |
 | CPU while idle | 0 (it sleeps in `ppoll()` and only wakes up when the tray host talks to it) |
 | Wakeups while idle | 0 (measured on the running tray over 3 minutes: 0 context switches, 0 ns of CPU) |
 
@@ -112,7 +114,7 @@ The update window is a small Qt 6 program that only runs while updating (Qt 6 Wi
 curl -fsSL https://raw.githubusercontent.com/Kxinha/MaxEco/main/install.sh | bash
 ```
 
-The installer takes the package for your distro from the latest release, installs it only if its sha256 matches the release's `SHA256SUMS`, and uses the distro's own package manager (pacman, apt, dnf, zypper or rpm-ostree). It asks for the password once, with sudo in a terminal or the desktop's password dialog otherwise, and then starts the tray icon. To update, use **Check for Updates** in the tray menu (or run the command again).
+The installer takes the package for your distro from the update channel, installs it only if its sha256 matches the channel's `SHA256SUMS`, and uses the distro's own package manager (pacman, apt, dnf, zypper or rpm-ostree). It asks for the password once, with sudo in a terminal or the desktop's password dialog otherwise, and then starts the tray icon. To update, use **Check for Updates** in the tray menu (or run the command again).
 
 Options go on the bash side of the pipe, for example `curl -fsSL .../install.sh | MAXECO_MIRROR=gitlab bash`:
 
@@ -123,7 +125,7 @@ Options go on the bash side of the pipe, for example `curl -fsSL .../install.sh 
 | `MAXECO_FORMAT=deb` | forces the package type (`arch`, `deb` or `rpm`) |
 | `MAXECO_NO_START=1` | does not start the tray icon at the end |
 
-Or download the package yourself from [Releases](https://github.com/Kxinha/MaxEco/releases/latest):
+Or download the package yourself from [the update channel](https://github.com/Kxinha/MaxEco/tree/updates):
 
 | Distro | File | Install | Remove |
 |---|---|---|---|
@@ -133,7 +135,7 @@ Or download the package yourself from [Releases](https://github.com/Kxinha/MaxEc
 | openSUSE | `maxeco-1.5.0-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.0-1.x86_64.rpm` | `sudo zypper remove maxeco` |
 | Bazzite, Silverblue, Kinoite | `maxeco-1.5.0-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.0-1.x86_64.rpm`, then reboot | `rpm-ostree uninstall maxeco` |
 
-`SHA256SUMS` in the same release has the checksum of every file. Removing the package goes back to 0 % first.
+`SHA256SUMS` in the same branch has the checksum of every file. Removing the package goes back to 0 % first.
 
 From source (any distro, also how the packages are made):
 

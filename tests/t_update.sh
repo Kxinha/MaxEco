@@ -29,8 +29,9 @@ while [ $# -gt 0 ]; do
 done
 echo "$url" >>"$FAKE_LOG"
 case $url in
-    https://github.com/*/releases/latest) [ -z "$w" ] || printf 'https://github.com/x/y/releases/tag/v%s' "$FAKE_NEW" ;;
-    https://github.com/*/releases/download/*) [ -f "$FAKE_FIX/${url##*/}" ] && cp "$FAKE_FIX/${url##*/}" "$out" || exit 22 ;;
+    https://raw.githubusercontent.com/*/updates/VERSION) echo "$FAKE_NEW" ;;
+    https://gitlab.com/*/updates/VERSION) echo "$FAKE_GL" ;;
+    https://*/updates/*) [ -f "$FAKE_FIX/${url##*/}" ] && cp "$FAKE_FIX/${url##*/}" "$out" || exit 22 ;;
     *) exit 22 ;;
 esac
 EOF
@@ -53,11 +54,12 @@ echo "not a real package" >"$T/fix/$PKG"
 run() {
     rm -f "$T/mark"
     : >"$T/curl.log"; : >"$T/notes"
+    rm -f "$T/cache/maxeco/update-check"
     env -i PATH="$T/bin" HOME="$T/home" XDG_CACHE_HOME="$T/cache" XDG_RUNTIME_DIR="$T/run" LANG=C.UTF-8 \
         DBUS_SESSION_BUS_ADDRESS="unix:path=$T/no-bus" QT_QPA_PLATFORM=offscreen \
         UPDATE_DIALOG_ANSWER="$3" UPDATE_DIALOG_SHOT="$T/shots/$1" MAXECO_DIALOG="$4" \
-        FAKE_LOG="$T/curl.log" FAKE_NOTES="$T/notes" FAKE_FIX="$T/fix" FAKE_NEW="$2" FAKE_MARK="$T/mark" \
-        sh "$SCRIPT" 1.4.0 /usr/bin/maxeco >/dev/null 2>&1
+        FAKE_LOG="$T/curl.log" FAKE_NOTES="$T/notes" FAKE_FIX="$T/fix" FAKE_NEW="$2" FAKE_GL="${6:-$2}" FAKE_MARK="$T/mark" \
+        sh "$SCRIPT" ${7:-} 1.4.0 /usr/bin/maxeco >/dev/null 2>&1
     rc=$?
     # the progress window lives on for a moment after the script ends
     i=0
@@ -72,6 +74,15 @@ if [ -x "$DIALOG" ] && "$DIALOG" >/dev/null 2>&1; [ $? = 2 ]; then
     for s in ask busy done; do ok "$([ -s "$T/shots/new-$s.png" ] && echo 0)" "new version: $s window shown"; done
     ok "$([ -s "$T/notes" ] && echo 1 || echo 0)" "new version: no notification while the window shows it"
 
+    run open 1.4.0 yes "$DIALOG" done 9.9.9 --open
+    ok "$([ $rc = 10 ] && [ -f "$T/shots/open-ask.png" ] && echo 0)" "Qt on open offers newer GitLab build"
+    ok "$(grep -q 'raw.githubusercontent.com/.*/VERSION' "$T/curl.log" && grep -q 'gitlab.com/.*/SHA256SUMS' "$T/curl.log" && echo 0)" "both sources checked, GitLab selected"
+    run gh 9.9.9 yes "$DIALOG" done bad --auto
+    ok "$([ $rc = 10 ] && [ -f "$T/shots/gh-ask.png" ] && echo 0)" "daily Qt update works when GitLab returns invalid data"
+    run quiet 1.4.0 yes "$DIALOG" "" 1.3.0 --open
+    ok "$([ $rc = 0 ] && [ ! -e "$T/shots/quiet-info.png" ] && [ ! -f "$T/mark" ] && echo 0)" "no nag on launch if current"
+    run wrong 9.9.8 yes "$DIALOG" fail 9.9.8 --open
+    ok "$([ $rc = 1 ] && [ ! -f "$T/mark" ] && echo 0)" "version mismatch rejected"
     run later 9.9.9 no "$DIALOG"
     ok "$([ $rc = 0 ] && [ ! -f "$T/mark" ] && echo 0)" "Later: nothing installed (got $rc)"
     ok "$(grep -q SHA256SUMS "$T/curl.log" && echo 1 || echo 0)" "Later: nothing downloaded"
