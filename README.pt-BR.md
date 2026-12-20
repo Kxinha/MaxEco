@@ -2,7 +2,7 @@
 
 **Abra o MaxEco pelo menu de aplicativos para ver o painel Qt.** A bandeja mantém os atalhos de economia. No terminal, `maxeco --show` abre o painel mesmo quando o ícone já está rodando. O início automático no login mantém só a bandeja.
 
-Ao abrir o painel, o MaxEco consulta em paralelo as branches `updates` do [GitHub](https://github.com/Kxinha/MaxEco/tree/updates) e do [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/updates). Se houver uma versão mais nova, a janela Qt oferece **Atualizar agora** ou **Mais tarde**. O app baixa o pacote da distro, confere o SHA256 e solicita a autorização do sistema para instalá-lo. Feche o painel para a bandeja reiniciar com a nova versão. A verificação diária da bandeja é opcional e independente da consulta ao abrir o painel.
+Ao abrir o painel, o MaxEco consulta em paralelo as branches `updates` do [GitHub](https://github.com/Kxinha/MaxEco/tree/updates) e do [GitLab](https://gitlab.com/kxinha/MaxEco/-/tree/updates). Se houver uma versão mais nova, a janela Qt oferece **Update now** ou **Later**. O app baixa o pacote da distro, confere o SHA256 e solicita a autorização do sistema para instalá-lo. Feche o painel para a bandeja reiniciar com a nova versão. A verificação diária da bandeja é opcional e independente da consulta ao abrir o painel.
 
 [English](README.md)
 
@@ -17,7 +17,7 @@ O menu da bandeja:
 | Opção | O que faz |
 |---|---|
 | **0% Off**, **10%** ... **90%**, **100% Max** | Nível geral para CPU, GPU e ventoinhas compatíveis. A rodinha do mouse em cima do ícone também troca, 10 % por clique, pra baixo em direção aos 100 % e pra cima em direção aos 0 % |
-| **Hardware Controls…** | Abre o painel Qt 6. Clique em **Só este** na linha da GPU, ajuste a porcentagem e clique em **Aplicar** para limitar apenas o vídeo. |
+| **Hardware Controls…** | Abre o painel Qt 6. Clique em **Only this** na linha da GPU, ajuste a porcentagem e clique em **Apply** para limitar apenas o vídeo. |
 | **60 Hz Screens at 100%** | Desmarcada por padrão. Marcada, todo monitor acima de 60 Hz vai pra 60 Hz enquanto os 100 % estiverem ligados. Trocar a taxa deixa a tela preta por um ou dois segundos, por isso é opcional |
 | **Start With System** | Abre o ícone junto com o login. O nível que estava ligado quando você saiu ou desligou o PC volta sozinho |
 | **Check for Updates** | Baixa a versão nova, confere o SHA256, instala e reabre o ícone no mesmo nível. **Check for Updates Every Day** faz a procura sozinho |
@@ -31,7 +31,7 @@ Quem vem da 1.3 ou mais antiga, o Eco vira 50 % e o MaxEco vira 100 %.
 
 ## Controles por componente na versão 1.5
 
-O painel em português ou inglês só roda enquanto está aberto. **Só este** zera os outros ajustes e sugere 50% se o controle estava em zero. Você pode combinar os controles antes de aplicar. **Zerar tudo** seguido de **Aplicar** equivale a **0% Off**. Cancelar descarta as edições.
+O MaxEco usa inglês independentemente do idioma do sistema. O painel só roda enquanto está aberto. **Only this** zera os outros ajustes e sugere 50% se o controle estava em zero. Você pode combinar os controles antes de aplicar. **Reset all** seguido de **Apply** equivale a **0% Off**. **Cancel** descarta as edições.
 
 | Controle | Efeito |
 |---|---|
@@ -129,11 +129,11 @@ Ou baixe o pacote você mesmo em [canal de atualizações](https://github.com/Kx
 
 | Distro | Arquivo | Instalar | Remover |
 |---|---|---|---|
-| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.0-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
-| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.0-1_amd64.deb` | `sudo apt install ./maxeco_1.5.0-1_amd64.deb` | `sudo apt remove maxeco` |
-| Fedora, Nobara | `maxeco-1.5.0-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.0-1.x86_64.rpm` | `sudo dnf remove maxeco` |
-| openSUSE | `maxeco-1.5.0-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.0-1.x86_64.rpm` | `sudo zypper remove maxeco` |
-| Bazzite, Silverblue, Kinoite | `maxeco-1.5.0-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.0-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
+| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.1-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
+| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.1-1_amd64.deb` | `sudo apt install ./maxeco_1.5.1-1_amd64.deb` | `sudo apt remove maxeco` |
+| Fedora, Nobara | `maxeco-1.5.1-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.1-1.x86_64.rpm` | `sudo dnf remove maxeco` |
+| openSUSE | `maxeco-1.5.1-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.1-1.x86_64.rpm` | `sudo zypper remove maxeco` |
+| Bazzite, Silverblue, Kinoite | `maxeco-1.5.1-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.1-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
 
 O `SHA256SUMS` do mesmo canal tem o checksum de cada arquivo. Remover o pacote volta pro 0 % antes.
 

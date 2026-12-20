@@ -55,7 +55,7 @@ run() {
     rm -f "$T/mark"
     : >"$T/curl.log"; : >"$T/notes"
     rm -f "$T/cache/maxeco/update-check"
-    env -i PATH="$T/bin" HOME="$T/home" XDG_CACHE_HOME="$T/cache" XDG_RUNTIME_DIR="$T/run" LANG=C.UTF-8 \
+    env -i PATH="$T/bin" HOME="$T/home" XDG_CACHE_HOME="$T/cache" XDG_RUNTIME_DIR="$T/run" LANG="${8:-C.UTF-8}" REAL_DIALOG="$DIALOG" TEXT_LOG="$T/text.log" \
         DBUS_SESSION_BUS_ADDRESS="unix:path=$T/no-bus" QT_QPA_PLATFORM=offscreen \
         UPDATE_DIALOG_ANSWER="$3" UPDATE_DIALOG_SHOT="$T/shots/$1" MAXECO_DIALOG="$4" \
         FAKE_LOG="$T/curl.log" FAKE_NOTES="$T/notes" FAKE_FIX="$T/fix" FAKE_NEW="$2" FAKE_GL="${6:-$2}" FAKE_MARK="$T/mark" \
@@ -74,7 +74,22 @@ if [ -x "$DIALOG" ] && "$DIALOG" >/dev/null 2>&1; [ $? = 2 ]; then
     for s in ask busy done; do ok "$([ -s "$T/shots/new-$s.png" ] && echo 0)" "new version: $s window shown"; done
     ok "$([ -s "$T/notes" ] && echo 1 || echo 0)" "new version: no notification while the window shows it"
 
-    run open 1.4.0 yes "$DIALOG" done 9.9.9 --open
+    # Capture the actual window text and progress stream under a Portuguese locale.
+    cat >"$T/bin/record-dialog" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$TEXT_LOG"
+if [ "$1" = progress ]; then
+    tee -a "$TEXT_LOG" | "$REAL_DIALOG" "$@"
+else
+    exec "$REAL_DIALOG" "$@"
+fi
+EOF
+    chmod +x "$T/bin/record-dialog"
+    ln -s "$(command -v tee)" "$T/bin/tee"
+    run open 1.4.0 yes "$T/bin/record-dialog" done 9.9.9 --open pt_BR.UTF-8
+    for text in 'Update available' '--yes Update now --no Later' 'Updating MaxEco' 'Downloading 9.9.9' 'Installing…' 'MaxEco 9.9.9 is installed'; do
+        ok "$(grep -Fq -- "$text" "$T/text.log" && echo 0)" "English under pt_BR: $text"
+    done
     ok "$([ $rc = 10 ] && [ -f "$T/shots/open-ask.png" ] && echo 0)" "Qt on open offers newer GitLab build"
     ok "$(grep -q 'raw.githubusercontent.com/.*/VERSION' "$T/curl.log" && grep -q 'gitlab.com/.*/SHA256SUMS' "$T/curl.log" && echo 0)" "both sources checked, GitLab selected"
     run gh 9.9.9 yes "$DIALOG" done bad --auto

@@ -31,6 +31,7 @@
 #include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLocale>
 #include <QPainter>
 #include <QPen>
 #include <QPixmap>
@@ -62,6 +63,7 @@ class Window : public QDialog {
 public:
     explicit Window(const Opts &o) : opts(o)
     {
+        setLocale(QLocale(QLocale::English));
         setWindowTitle(o.app);
         appIcon = themed(o.icon, "system-software-update");
         setWindowIcon(appIcon);

@@ -22,8 +22,6 @@ class Controls : public QDialog {
     QComboBox *disks = nullptr;
     QSlider *sliders[NVME] = {};
     QCheckBox *checks[COMPONENTS] = {};
-    bool pt = QLocale().language() == QLocale::Portuguese;
-    QString label(const char *en, const char *br) const { return QString::fromUtf8(pt ? br : en); }
 
     void isolate(int which)
     {
@@ -36,36 +34,38 @@ class Controls : public QDialog {
 public:
     Controls(level_t level, const QList<QByteArray> &caps, const QList<QByteArray> &devices = {}) : values(unpack_profile(level))
     {
+        setLocale(QLocale(QLocale::English));
         setWindowTitle("MaxEco");
         setWindowIcon(QIcon::fromTheme("maxeco"));
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(24, 22, 24, 18);
         layout->setSpacing(14);
-        auto *title = new QLabel(label("MaxEco  ·  Hardware controls", "MaxEco  ·  Controles de hardware"));
+        auto *title = new QLabel(QStringLiteral("MaxEco  ·  Hardware controls"));
         QFont font = title->font();
         font.setPointSizeF(font.pointSizeF() * 1.45);
         font.setWeight(QFont::DemiBold);
         title->setFont(font);
         layout->addWidget(title);
-        auto *intro = new QLabel(label("0% leaves the component alone. 100% requests the lowest limit.\nThe percentage is a setting, not a measurement of power saved.",
-                                       "0% deixa o componente livre. 100% pede o menor limite disponível.\nA porcentagem indica o ajuste, não a economia medida."));
+        auto *intro = new QLabel(QStringLiteral(
+            "0% leaves the component unchanged. 100% requests the lowest limit.\n"
+            "Actual power savings depend on your hardware and workload."));
         layout->addWidget(intro);
         auto *grid = new QGridLayout;
         layout->addLayout(grid);
         grid->setHorizontalSpacing(12);
         grid->setVerticalSpacing(5);
         grid->setColumnStretch(1, 1);
-        const QString names[] = {"CPU", "GPU", "RAM", "SSD", label("Fans", "Ventoinhas")};
+        const QString names[] = {"CPU", "GPU", "RAM", "SSD", "Fans"};
         const QString hints[] = {
-            label("Maximum CPU frequency", "Frequência máxima do processador"),
-            label("AMD and NVIDIA limits, including supported NVIDIA clocks", "Limites AMD e NVIDIA, incluindo clocks NVIDIA compatíveis"),
-            label("Memory controller frequency via devfreq", "Frequência do controlador de memória via devfreq"),
-            label("The driver decides when the SSD can idle. No speed cap.", "O driver decide quando entrar em repouso. Sem limite de velocidade."),
-            label("Nuvoton motherboard fans only", "Somente ventoinhas da placa-mãe com chip Nuvoton")
+            QStringLiteral("Maximum CPU frequency"),
+            QStringLiteral("AMD and NVIDIA limits, including supported NVIDIA clocks"),
+            QStringLiteral("Memory controller frequency via devfreq"),
+            QStringLiteral("The driver decides when the SSD can idle. No speed cap."),
+            QStringLiteral("Nuvoton motherboard fans only")
         };
         disks = new QComboBox;
-        disks->setAccessibleName(label("NVMe controller", "Controlador NVMe"));
-        disks->addItem(label("Choose a drive…", "Escolha um SSD…"), 0);
+        disks->setAccessibleName(QStringLiteral("NVMe controller"));
+        disks->addItem(QStringLiteral("Choose a drive…"), 0);
         for (const auto &line : devices) {
             const auto fields = line.split('\t');
             if (fields.size() != 5) continue;
@@ -108,8 +108,8 @@ public:
                 grid->addWidget(number, row + 1, 2);
             } else {
                 auto *box = checks[i] = new QCheckBox(i == NVME
-                    ? label("Allow idle power saving on PCIe NVMe", "Permitir economia em repouso no NVMe PCIe")
-                    : label("Quiet temperature curve", "Curva silenciosa por temperatura"));
+                    ? QStringLiteral("Allow idle power saving on PCIe NVMe")
+                    : QStringLiteral("Quiet temperature curve"));
                 box->setChecked(values.v[i]);
                 box->setEnabled(available);
                 connect(box, &QCheckBox::toggled, this, [this,i](bool on){
@@ -117,7 +117,7 @@ public:
                 });
                 grid->addWidget(box, row + 1, 1, 1, 2);
             }
-            auto *only = new QPushButton(label("Only this", "Só este"));
+            auto *only = new QPushButton(QStringLiteral("Only this"));
             only->setAccessibleName(only->text() + " " + names[i]);
             only->setEnabled(available);
             only->setAutoDefault(false);
@@ -137,10 +137,9 @@ public:
                 connect(disks, &QComboBox::currentIndexChanged, this, updateChoice);
             }
             auto *hint = new QLabel(available ? hints[i] :
-                label("Unavailable", "Indisponível") + " · " + hints[i]);
+                QStringLiteral("Unavailable") + " · " + hints[i]);
             if (i == NVME && missing)
-                hint->setText(label("Saved drive unavailable. No substitute selected.",
-                                    "SSD salvo indisponível. Nenhum substituto selecionado."));
+                hint->setText(QStringLiteral("Saved drive unavailable. No substitute selected."));
             QFont small = hint->font();
             small.setPointSizeF(small.pointSizeF() * .92);
             hint->setFont(small);
@@ -149,15 +148,15 @@ public:
 
         auto *buttons = new QHBoxLayout;
         layout->addLayout(buttons);
-        auto *clear = new QPushButton(label("Reset all", "Zerar tudo"));
+        auto *clear = new QPushButton(QStringLiteral("Reset all"));
         clear->setAutoDefault(false);
         connect(clear, &QPushButton::clicked, this, [this]{ isolate(-1); });
         buttons->addWidget(clear);
         buttons->addStretch();
-        auto *cancel = new QPushButton(label("Cancel", "Cancelar"));
+        auto *cancel = new QPushButton(QStringLiteral("Cancel"));
         connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
         buttons->addWidget(cancel);
-        auto *apply = new QPushButton(label("Apply", "Aplicar"));
+        auto *apply = new QPushButton(QStringLiteral("Apply"));
         apply->setDefault(true);
         connect(apply, &QPushButton::clicked, this, &QDialog::accept);
         buttons->addWidget(apply);

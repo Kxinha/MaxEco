@@ -20,8 +20,8 @@ case "${1:-}" in
     --auto) auto=yes; shift ;;  # daily in the tray
     --open) auto=open; shift ;; # every explicit opening of the window
 esac
-pt=no
-case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in pt*) pt=yes ;; esac
+# Keep fallback dialogs in English without changing the desktop session.
+export LANGUAGE=en LC_ALL=C.UTF-8
 github="https://raw.githubusercontent.com/$GITHUB/updates"
 gitlab="https://gitlab.com/$GITLAB/-/raw/updates"
 have="${1:?version}" program="${2:?program}"
@@ -85,13 +85,8 @@ die() { # die TEXT [HEADING]
 }
 
 ask() { # Update now or Later
-    if [ "$pt" = yes ]; then
-        qt ask "Atualização disponível" "O $APP $new está disponível. Você usa a versão $have." \
-            --from "$have" --to "$new" --yes "Atualizar agora" --no "Mais tarde"
-    else
-        qt ask "Update available" "$APP $new is out. You have $have." --from "$have" --to "$new" \
-            --yes "Update now" --no Later
-    fi
+    qt ask "Update available" "$1" --from "$have" --to "$new" \
+        --yes "Update now" --no Later
     case $? in 0) return 0 ;; 1) return 1 ;; esac
     if has kdialog; then
         kdialog --title "$APP" --icon "$ICON" --yes-label "Update now" --no-label Later --yesno "$1" >/dev/null 2>&1
@@ -108,7 +103,6 @@ ask() { # Update now or Later
 # changes its line. Without it, one notification says the download started.
 progress() {
     heading="Updating $APP" downloading="Downloading $new…"
-    if [ "$pt" = yes ]; then heading="Atualizando o $APP"; downloading="Baixando $new…"; fi
     if [ -n "$dialog" ] && mkfifo "$tmp/progress" 2>/dev/null; then
         "$dialog" progress --app "$APP" --icon "$ICON" --desktop "$PKG" --heading "$heading" \
             --text "$downloading" --from "$have" --to "$new" <"$tmp/progress" >/dev/null 2>&1 &
@@ -207,7 +201,7 @@ main() {
         [ "$auto" != no ] || say "You have the latest version" "$APP $have is the newest release."
         exit 0
     fi
-    ask "$APP $new is out. You have $have." || exit 0
+    ask "$APP $new is available. You have $have." || exit 0
 
     kind=$(kind)
     [ "$kind" != none ] || die "This copy was not installed by a package, so it cannot update itself.
@@ -234,13 +228,13 @@ Use the package installer from https://github.com/$GITHUB"
     got=$(sha256sum "$tmp/$file" | cut -d' ' -f1)
     [ -n "$want" ] && [ "$want" = "$got" ] || die "The downloaded file does not match its SHA256, nothing was installed."
     chmod 644 "$tmp/$file"
-    if [ "$pt" = yes ]; then step "Instalando… Confirme a instalação no sistema."
-    else step "Installing… Confirm the installation in the system dialog."; fi
+    step "Installing… Confirm the installation in the system dialog."
     put "$kind" "$tmp/$file"
     if showing; then
-        if [ "$pt" = yes ]; then say "$APP $new instalado" "O MaxEco reinicia automaticamente assim que o painel estiver fechado."
-        else say "$APP $new is installed" "MaxEco restarts automatically once the panel is closed."; fi
-    else note "Version $new is installed."; fi
+        say "$APP $new is installed" "MaxEco restarts automatically once the panel is closed."
+    else
+        note "Version $new is installed."
+    fi
     exit 10
 }
 

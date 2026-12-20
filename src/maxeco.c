@@ -20,7 +20,7 @@
 #include "dbus.h"
 #include "profile.h"
 
-#define MAXECO_VERSION "1.5.0"
+#define MAXECO_VERSION "1.5.1"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define STATE_FILE_DEFAULT "/run/maxeco/state"

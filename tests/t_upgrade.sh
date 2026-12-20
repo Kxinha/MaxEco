@@ -4,6 +4,7 @@
 set -eu
 old=${1:?path to 1.4.0 update.sh}
 export DIST=$(realpath "${2:-dist}")
+export VERSION=$(cat "$DIST/VERSION")
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 (cd "$DIST" && sha256sum -c SHA256SUMS)
@@ -19,8 +20,8 @@ while [ $# -gt 0 ]; do
     shift
 done
 case $url in
-    */releases/latest) echo https://github.com/Kxinha/MaxEco/releases/tag/v1.5.0 ;;
-    */releases/download/v1.5.0/*) cp "$DIST/${url##*/}" "$out" ;;
+    */releases/latest) echo https://github.com/Kxinha/MaxEco/releases/tag/v${VERSION} ;;
+    */releases/download/v${VERSION}/*) cp "$DIST/${url##*/}" "$out" ;;
     *) exit 22 ;;
 esac
 SH
@@ -34,7 +35,7 @@ printf '#!/bin/sh\necho go\n' > "$T/bin/notify-send"
 printf '#!/bin/sh\n[ "${0##*/}" = "$OWNER" ]\n' > "$T/bin/pacman"
 chmod +x "$T/bin/"{curl,pkexec,notify-send,pacman}
 for tool in dpkg rpm dnf; do ln -s pacman "$T/bin/$tool"; done
-for entry in 'pacman pacman maxeco-1.5.0-1-x86_64.pkg.tar.zst' 'dpkg apt-get maxeco_1.5.0-1_amd64.deb' 'rpm dnf maxeco-1.5.0-1.x86_64.rpm'; do
+for entry in "pacman pacman maxeco-${VERSION}-1-x86_64.pkg.tar.zst" "dpkg apt-get maxeco_${VERSION}-1_amd64.deb" "rpm dnf maxeco-${VERSION}-1.x86_64.rpm"; do
     read -r owner manager pkg <<< "$entry"
     for mode in '' '--auto'; do
         rm -f "$MARK" "$XDG_CACHE_HOME/maxeco/update-check"

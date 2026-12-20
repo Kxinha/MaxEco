@@ -14,6 +14,12 @@ int main(int argc, char **argv)
     auto buttons = panel.findChildren<QPushButton *>();
     auto sliders = panel.findChildren<QSlider *>();
     auto spins = panel.findChildren<QSpinBox *>();
+    assert(QLocale().language() == QLocale::Portuguese);
+    assert(panel.locale().language() == QLocale::English);
+    for (int i = 0; i < COMPONENTS; i++) assert(buttons[i]->text() == "Only this");
+    assert(buttons[COMPONENTS]->text() == "Reset all");
+    assert(buttons[COMPONENTS + 1]->text() == "Cancel");
+    assert(buttons.last()->text() == "Apply");
     assert(!sliders[DDR]->isEnabled() && !buttons[DDR]->isEnabled());
     assert(panel.selection() == parse_profile("c40.40.0.0.1"));
     buttons[GPU]->click();
@@ -25,6 +31,8 @@ int main(int argc, char **argv)
     assert(panel.selection() == parse_profile("c50.0.0.0.0"));
     auto *disk = panel.findChild<QComboBox *>();
     assert(disk && !disk->currentIndex() && !buttons[NVME]->isEnabled());
+    assert(disk->currentText() == QStringLiteral("Choose a drive…"));
+    assert(disk->accessibleName() == "NVMe controller");
     disk->setCurrentIndex(2);
     buttons[NVME]->click();
     assert(panel.selection() == parse_profile("c0.0.0.987654321012.0"));
