@@ -2,7 +2,7 @@
 Type=Application
 Name=MaxEco
 GenericName=Power levels
-Comment=Power saving level from 0% to 100% in the system tray
+Comment=Power saving presets and independent hardware controls in the system tray
 Exec=maxeco
 Icon=maxeco
 Terminal=false

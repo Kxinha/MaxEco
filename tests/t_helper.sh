@@ -1,6 +1,7 @@
 #!/bin/bash
 # Unprivileged test of maxeco-helper against a fake sysfs tree.
 set -u
+if [ "$(id -u)" = 0 ]; then echo "Run unprivileged so fake sysfs is used" >&2; exit 1; fi
 HELPER=${1:-build/maxeco-helper}
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -179,6 +180,67 @@ mk $S/scaling_governor ondemand
 $R2 level 50 > /dev/null
 check "a governor other than performance is kept below 100 %" "$(cat $S/scaling_governor)" ondemand
 $R2 off > /dev/null
+
+echo "--- independent profiles"
+M=$T/root/sys/class/devfreq/ff00.dmc
+mk $M/min_freq 400000000
+mk $M/max_freq 0
+mk $M/available_frequencies "1200000000 400000000 800000000"
+B=$T/root/sys/class/devfreq/ff00.gpu
+cp -a "$M" "$B"
+N=$T/root/sys/class/nvme/nvme0
+mk $N/transport pcie
+mk $N/device/power/control on
+mk $N/device/power/runtime_status active
+cp -a "$N" "${N%0}1"
+mk ${N%0}1/transport tcp
+check "capabilities" "$($HELPER capabilities | paste -sd ' ')" "1 1 1 1 1"
+for bad in c0.0.0.0.0 c-1.0.0.0.0 c1.2.3.0 c101.0.0.0.0 c0.00.3.0.1 c0.0.0.2.0 c0.1.1.1.1x; do
+  $HELPER level "$bad" 2>/dev/null; check "$bad rejected" "$?" 2
+done
+$HELPER prepare
+$HELPER level c0.80.0.0.0
+check "GPU only" "$(cat $A/power1_cap) $(cat $C/policy0/scaling_governor) $(cat $H/hwmon3/pwm2_enable) $(lvl)" "124000000 performance 0 c0.80.0.0.0"
+check "GPU snapshot only" "$(grep -c '^file' $T/run/state)" 3
+mk $C/policy0/scaling_max_freq 3000000
+$HELPER level c100.0.0.0.0
+check "CPU only releases GPU" "$(cat $C/policy0/scaling_max_freq) $(cat $A/power1_cap)" "603379 200000000"
+mk $A/power1_cap 177000000
+$HELPER level c0.0.50.0.0
+check "RAM only, latest CPU baseline" "$(cat $M/max_freq) $(cat $B/max_freq) $(cat $C/policy0/scaling_max_freq)" "800000000 0 3000000"
+$HELPER level c0.0.100.1.0
+check "RAM + PCIe only" "$(cat $M/max_freq) $(cat $N/device/power/control) $(cat ${N%0}1/device/power/control)" "400000000 auto on"
+mk $M/max_freq 0
+$HELPER resume
+check "resume custom" "$(cat $M/max_freq) $(lvl)" "400000000 c0.0.100.1.0"
+$HELPER level c0.0.0.1.0
+check "NVMe only" "$(cat $M/max_freq) $(cat $N/device/power/control)" "0 auto"
+$HELPER off
+check "off preserves external GPU change" "$(cat $A/power1_cap) $(cat $N/device/power/control)" "177000000 on"
+$HELPER level 100
+check "global leaves NVMe and DDR alone" "$(cat $M/max_freq) $(cat $N/device/power/control)" "0 on"
+$HELPER level c0.0.0.0.1
+check "fans only" "$(cat $H/hwmon3/pwm2_enable) $(cat $A/power1_cap) $(cat $C/policy0/scaling_max_freq)" "5 177000000 3000000"
+$HELPER off
+check "fans restored" "$(cat $H/hwmon3/pwm2_enable)" 0
+
+echo "--- fake NVML"
+cc -shared -fPIC "$(dirname "$0")/fake-nvml.c" -o "$T/libnvidia-ml.so.1" || exit 1
+export FAKE_NV_LOG=$T/nv.log
+nvtest() { env -u MAXECO_NO_NVML LD_LIBRARY_PATH="$T" "$HELPER" "$@" >/dev/null; }
+: > "$FAKE_NV_LOG"
+nvtest level c100.0.0.0.0 && nvtest off || exit 1
+check "CPU only never opens NVML" "$(cat "$FAKE_NV_LOG")" ""
+nvtest level c0.100.0.0.0 || exit 1
+check "GPU only applies NVML" "$(paste -sd, "$FAKE_NV_LOG")" "init 0,limit 100000,mem 400,gpu 300"
+: > "$FAKE_NV_LOG"
+nvtest level c50.0.0.0.0 && nvtest resume && nvtest off || exit 1
+check "NVIDIA released just once" "$(paste -sd, "$FAKE_NV_LOG")" "init 0,reset_gpu 0,reset_mem 0,limit 190000"
+FAKE_NO_MEM=1 nvtest level c0.100.0.0.0
+check "driver refusal reported" "$?" 1
+: > "$FAKE_NV_LOG"
+nvtest off || exit 1
+check "unsupported memory lock never reset" "$(paste -sd, "$FAKE_NV_LOG")" "init 0,reset_gpu 0,limit 190000"
 
 cat $T/save.log $T/eco.log $T/max.log $T/resume.log $T/off.log
 exit $fail

@@ -1,14 +1,14 @@
 # Maintainer: gabrielmf1998
 # Local build from this repository:  cd packaging && makepkg -f
 pkgname=maxeco
-pkgver=1.4.0
+pkgver=1.5.0
 pkgrel=1
-pkgdesc="Tray slider from 0% to 100% power saving for the CPU, GPUs and fans"
+pkgdesc="Power saving presets and independent hardware controls"
 arch=('x86_64')
 license=('MIT')
 depends=('glibc' 'systemd' 'polkit' 'curl')
 makedepends=('gcc' 'make' 'qt6-base')
-optdepends=('qt6-base: the update window (without it the updater uses notifications)'
+optdepends=('qt6-base: hardware controls and update window'
             'nvidia-utils: limits for NVIDIA graphics cards'
             'libkscreen: optional 60 Hz screens at 100% on KDE Plasma (kscreen-doctor)')
 options=('!debug')

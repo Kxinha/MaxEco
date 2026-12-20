@@ -203,7 +203,7 @@ def states():
 
 
 NORMAL, ECO, MAX = 0, 50, 100       # levels in percent
-HZ, AUTO, DAILY, UPDATE, QUIT = 13, 14, 15, 17, 18
+CONTROLS, HZ, AUTO, DAILY, UPDATE, QUIT = 13, 14, 15, 16, 18, 19
 LEVEL_LABELS = ["0% Off"] + [f"{p}%" for p in range(10, 100, 10)] + ["100% Max"]
 HZ_LABEL = "60 Hz Screens at 100%"
 
@@ -267,17 +267,17 @@ for p in ("/", "/StatusNotifierItem", "/MenuBar"):
     print("ok   introspection XML parses for", p)
 mprops = call("/MenuBar", "org.freedesktop.DBus.Properties", "GetAll", "(s)", ("com.canonical.dbusmenu",))[0]
 check("dbusmenu Version", mprops["Version"], 3)
-check("menu entries", labels(), LEVEL_LABELS + ["separator", HZ_LABEL, "Start With System",
+check("menu entries", labels(), LEVEL_LABELS + ["separator", "Hardware Controls…", HZ_LABEL, "Start With System",
                                                 "Check for Updates Every Day", "separator", "Check for Updates", "Quit"])
 check("radio and checkmarks at start", states(), dict({l: int(l == "0% Off") for l in LEVEL_LABELS},
-                                                      **{HZ_LABEL: 0, "Start With System": 0,
+                                                      **{"Hardware Controls…": 0, HZ_LABEL: 0, "Start With System": 0,
                                                          "Check for Updates Every Day": 1,
                                                          "Check for Updates": None, "Quit": None}))
 check("radio group", [c[1].get("toggle-type") for c in layout()[2][:11]], ["radio"] * 11)
 gp = call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties", "(aias)", ([1, 6, QUIT], []))[0]
 check("GetGroupProperties", [(i, p["label"]) for i, p in gp], [(1, "0% Off"), (6, "50%"), (QUIT, "Quit")])
 check("GetGroupProperties all", len(call("/MenuBar", "com.canonical.dbusmenu", "GetGroupProperties",
-                                         "(aias)", ([], []))[0]), 19)
+                                         "(aias)", ([], []))[0]), 20)
 check("GetProperty", call("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (AUTO, "label"))[0],
       "Start With System")
 check("AboutToShow", call("/MenuBar", "com.canonical.dbusmenu", "AboutToShow", "(i)", (0,))[0], False)
@@ -295,7 +295,7 @@ check("Activate, Scroll up at 0% and sideways do nothing", (syslog(), prop("Icon
 for args, err in [(("/MenuBar", "com.canonical.dbusmenu", "Nope"), "UnknownMethod"),
                   (("/MenuBar", "com.canonical.dbusmenu", "GetLayout", "(s)", ("x",)), "UnknownMethod"),
                   (("/MenuBar", "com.canonical.dbusmenu", "GetLayout", "(iias)", (99, -1, [])), "InvalidArgs"),
-                  (("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (19, "label")), "InvalidArgs"),
+                  (("/MenuBar", "com.canonical.dbusmenu", "GetProperty", "(is)", (20, "label")), "InvalidArgs"),
                   (("/nothing", "org.kde.StatusNotifierItem", "Activate", "(ii)", (0, 0)), "UnknownObject"),
                   (("/StatusNotifierItem", "org.freedesktop.DBus.Properties", "Get", "(ss)",
                     ("org.kde.StatusNotifierItem", "Nope")), "UnknownProperty"),
@@ -485,6 +485,36 @@ check("Quit leaves the system as before", (os.path.exists(STATE), os.path.exists
 check("Quit puts the screens back", (screens(), os.path.exists(DISPLAY_FILE), os.path.exists(RESTORE_ENTRY)),
       (ORIGINAL, False, False))
 check("Quit saves 0", saved(), "0\n")
+
+# ---------------------------------------- editor, isolation, next login
+editor = os.path.join(TMP, "controls")
+with open(editor, "w") as f:
+    f.write('#!/bin/sh\necho c0.80.0.0.0\n')
+os.chmod(editor, 0o755)
+launch({"MAXECO_CONTROLS": editor})
+spin(lambda: registered[-1] != name)
+name = item()
+open(LOG, "w").close()
+click(CONTROLS)
+check("GPU only", settled(80) and level_now(), "c0.80.0.0.0")
+check("custom indicator", states()["Hardware Controls…"], 1)
+check("custom tooltip", prop("ToolTip")[3], "Custom limits\nGPU 80%")
+scroll(-120)
+time.sleep(0.35)
+check("wheel cannot enable other components", syslog(), ["start maxeco-level@c0.80.0.0.0.service"])
+check("custom saved", saved(), "c0.80.0.0.0\n")
+proc.terminate()
+proc.wait(5)
+os.remove(STATE)
+os.remove(LEVEL)
+launch()
+spin(lambda: registered[-1] != name)
+name = item()
+check("custom next login", settled(80) and level_now(), "c0.80.0.0.0")
+click(L(NORMAL))
+check("off clears profile", settled(0) and saved(), "0\n")
+click(QUIT)
+proc.wait(5)
 
 # ------------------------------------------------------------- update
 launch()

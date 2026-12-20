@@ -30,7 +30,7 @@ HELPER_CFLAGS += -D_FORTIFY_SOURCE=2
 endif
 HELPER_LDFLAGS = -pie -Wl,-z,relro,-z,now -ldl
 
-# The update window is a small Qt 6 program (only runs while updating), built when Qt 6 Widgets
+# The controls and update windows are short-lived Qt programs, built when Qt 6 Widgets
 # is there. Ubuntu 22.04 has Qt 6 without .pc files, so the headers are looked up too. Without
 # it the updater falls back on kdialog, zenity or a notification.
 QT_CFLAGS := $(shell $(PKG_CONFIG) --cflags Qt6Widgets 2>/dev/null)
@@ -42,27 +42,28 @@ QT_CFLAGS := -I$(QT_INC) -I$(QT_INC)/QtWidgets -I$(QT_INC)/QtGui -I$(QT_INC)/QtC
 QT_LIBS := -lQt6Widgets -lQt6Gui -lQt6Core
 endif
 endif
-DIALOG := $(if $(QT_LIBS),build/update-dialog)
+DIALOG := $(if $(QT_LIBS),build/update-dialog build/controls)
 
 all: build/maxeco build/maxeco-helper $(DIALOG)
 
-build/maxeco: src/maxeco.c src/rt.h src/dbus.h
+build/maxeco: src/maxeco.c src/rt.h src/dbus.h src/profile.h
 	@mkdir -p build
 	$(CC) $(TRAY_CFLAGS) -o $@ src/maxeco.c $(TRAY_LDFLAGS)
 
-build/maxeco-helper: src/maxeco-helper.c
+build/maxeco-helper: src/maxeco-helper.c src/profile.h
 	@mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(HELPER_CFLAGS) -o $@ src/maxeco-helper.c $(LDFLAGS) $(HELPER_LDFLAGS)
 
-build/update-dialog: src/update-dialog.cpp
+build/update-dialog build/controls: build/%: src/%.cpp src/profile.h
 	@mkdir -p build
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fPIC $(WARN) $(QT_CFLAGS) -o $@ src/update-dialog.cpp $(LDFLAGS) $(QT_LIBS) -s
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fPIC $(WARN) $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS) -s
 
 install: all
 	install -Dm755 build/maxeco $(DESTDIR)$(BINDIR)/maxeco
 	install -Dm755 build/maxeco-helper $(DESTDIR)$(LIBDIR)/maxeco/maxeco-helper
 	install -Dm755 data/update.sh $(DESTDIR)$(LIBDIR)/maxeco/update.sh
 	if [ -f build/update-dialog ]; then install -Dm755 build/update-dialog $(DESTDIR)$(LIBDIR)/maxeco/update-dialog; fi
+	if [ -f build/controls ]; then install -Dm755 build/controls $(DESTDIR)$(LIBDIR)/maxeco/controls; fi
 	install -Dm644 data/maxeco.service $(DESTDIR)$(UNITDIR)/maxeco.service
 	install -Dm644 data/maxeco-level@.service $(DESTDIR)$(UNITDIR)/maxeco-level@.service
 	install -Dm644 data/maxeco-resume.service $(DESTDIR)$(UNITDIR)/maxeco-resume.service
@@ -81,3 +82,7 @@ clean:
 	rm -rf build
 
 .PHONY: all install clean
+
+build/t_controls: tests/t_controls.cpp src/controls.cpp src/profile.h
+	@mkdir -p build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++17 -fPIC $(WARN) $(QT_CFLAGS) -o $@ $< $(LDFLAGS) $(QT_LIBS)

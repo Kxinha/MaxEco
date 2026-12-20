@@ -22,7 +22,7 @@ VERSION=$(sed -n 's/^#define MAXECO_VERSION "\(.*\)"$/\1/p' "$TOP/src/maxeco.c")
 REL=1
 URL="https://github.com/Kxinha/MaxEco"
 PACKAGER="gabrielmf1998 <110578985+gabrielmf1998@users.noreply.github.com>"
-SUMMARY="Tray slider from 0% to 100% power saving for the CPU, GPUs and fans"
+SUMMARY="Power saving presets and independent hardware controls"
 DIST="$TOP/dist"
 
 msg() { printf '\033[1;32m==>\033[0m %s\n' "$*"; }
@@ -86,7 +86,7 @@ SRC="$WORK/$SRCNAME"
 # builds it against the Qt of this machine instead (then it needs that Qt version or newer).
 if command -v podman >/dev/null && [ "${MAXECO_LOCAL_QT:-0}" != 1 ]; then
     podman run --rm -v "$SRC:/src:Z" -w /src docker.io/library/ubuntu:22.04 sh -c \
-        'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends g++ make pkg-config qt6-base-dev >/dev/null && make -s build/update-dialog' \
+        'export DEBIAN_FRONTEND=noninteractive; apt-get -qq update && apt-get -qq install -y --no-install-recommends g++ make pkg-config qt6-base-dev >/dev/null && make -s build/update-dialog build/controls' \
         > "$WORK/qt.log" 2>&1 || { cat "$WORK/qt.log"; die "the update window did not build in ubuntu:22.04 (MAXECO_LOCAL_QT=1 builds it here)"; }
     msg "qt      update window built against Qt 6.2 (ubuntu:22.04)"
 fi
@@ -128,7 +128,7 @@ depend = polkit
 depend = curl
 optdepend = nvidia-utils: limits for NVIDIA graphics cards
 optdepend = libkscreen: optional 60 Hz screens in MaxEco on KDE Plasma (kscreen-doctor)
-optdepend = qt6-base: the update window (without it the updater uses notifications)
+optdepend = qt6-base: hardware controls and update window
 makedepend = gcc
 makedepend = make
 makedepend = qt6-base
@@ -170,7 +170,7 @@ Description: $SUMMARY
  hardware allows), in steps of 10%. Going back to 0% puts everything back
  exactly as it was.
  .
- The tray program is freestanding C (about 64 KB of memory, no CPU while
+ The tray program is freestanding C (under 1 MB of memory, no CPU while
  idle). A small root helper, started through systemd and allowed by a
  polkit rule, changes the CPU frequency limits, the AMD and NVIDIA (through
  NVML) graphics card limits and the Nuvoton motherboard fan curves.

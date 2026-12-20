@@ -1,11 +1,11 @@
 [Unit]
-Description=MaxEco (saves the settings; stopping it puts them back)
+Description=MaxEco (stopping restores the saved settings)
 After=nvidia-persistenced.service systemd-modules-load.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/lib/maxeco/maxeco-helper save
+ExecStart=/usr/lib/maxeco/maxeco-helper prepare
 ExecStop=/usr/lib/maxeco/maxeco-helper off
 NoNewPrivileges=yes
 ProtectHome=yes

@@ -7,7 +7,7 @@ echo "$1 $2" >> "$FAKE_LOG"
 case "$1 $2" in
 "start maxeco-level@"*".service")
     n=${2#maxeco-level@}; n=${n%.service}
-    case "$n" in [1-9]|[1-9][0-9]|100) ;; *) exit 5 ;; esac
+    case "$n" in [1-9]|[1-9][0-9]|100|c0.80.0.0.0) ;; *) exit 5 ;; esac
     : > "$MAXECO_STATE"; echo "$n" > "$MAXECO_LEVEL" ;;
 "stop maxeco.service") rm -f "$MAXECO_STATE" "$MAXECO_LEVEL" ;;
 *) exit 5 ;;

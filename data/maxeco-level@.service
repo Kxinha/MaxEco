@@ -1,5 +1,5 @@
-# Started by the tray: maxeco-level@N.service, N = 1 to 100 (percent).
-# maxeco.service comes first and saves the settings, so stopping it later
+# Started by the tray: maxeco-level@N.service, N = 1 to 100 (percent) or cCPU.GPU.DDR.NVME.FANS.
+# The helper snapshots selected components before applying changes. Stopping maxeco.service
 # puts everything back.
 [Unit]
 Description=MaxEco level %i

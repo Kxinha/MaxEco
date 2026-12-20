@@ -5,7 +5,7 @@
  * 0 % (off, everything as it was) to 100 % (the lowest power the hardware
  * accepts), in steps of 10 %. The mouse wheel over the icon moves between
  * them too. N % starts maxeco-level@N.service (it pulls in maxeco.service,
- * which saves the settings first) and 0 % stops maxeco.service, which puts
+ * which handles restoration) and 0 % stops maxeco.service, which puts
  * everything back. Screens are only touched when "60 Hz Screens at 100 %" is
  * checked: on KDE Plasma every screen faster than 60 Hz then goes to 60 Hz
  * while 100 % is on (through kscreen-doctor).
@@ -18,8 +18,9 @@
  */
 #include "rt.h"
 #include "dbus.h"
+#include "profile.h"
 
-#define MAXECO_VERSION "1.4.0"
+#define MAXECO_VERSION "1.5.0"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define STATE_FILE_DEFAULT "/run/maxeco/state"
@@ -34,7 +35,7 @@
 #define LV_MAX 100
 #define LV_STEP 10
 #define NSTEPS (LV_MAX / LV_STEP + 1)
-enum { ID_ROOT, ID_L0, ID_L100 = ID_L0 + NSTEPS - 1, ID_SEP1, ID_HZ, ID_AUTO, ID_DAILY, ID_SEP2, ID_UPDATE, ID_QUIT,
+enum { ID_ROOT, ID_L0, ID_L100 = ID_L0 + NSTEPS - 1, ID_SEP1, ID_CONTROLS, ID_HZ, ID_AUTO, ID_DAILY, ID_SEP2, ID_UPDATE, ID_QUIT,
        ID_LAST = ID_QUIT };
 static const char *const level_label[NSTEPS] = {"0% Off", "10%", "20%", "30%", "40%", "50%",
                                                 "60%", "70%", "80%", "90%", "100% Max"};
@@ -44,6 +45,8 @@ static unsigned char rep_buf[8192], sig_buf[1024];
 static char sni_name[64];
 static int level, want, busy, want_quit, autostart_on, hz60, scroll_acc;
 static int child_pid, child_target;
+static const char *controls_path = "/usr/lib/maxeco/controls";
+static int controls_pid, controls_fd, controls_cancelled;
 static int update_pid, restart_wanted, daily;
 static long next_check;
 static unsigned menu_rev = 1;
@@ -112,6 +115,7 @@ static int read_int(const char **p);
 /* "50", or the words of MaxEco 1.3 and older ("on" = 1.1); -1 when none */
 static int parse_level(const char *b)
 {
+    if (*b == 'c') return parse_profile(b);
     if (rt_startswith(b, "eco")) return LV_ECO;
     if (rt_startswith(b, "max") || rt_startswith(b, "on")) return LV_MAX;
     if (rt_startswith(b, "normal")) return LV_NORMAL;
@@ -124,7 +128,7 @@ static int parse_level(const char *b)
 /* the level in use: from the root helper's files */
 static int actual_level(void)
 {
-    char b[8];
+    char b[32];
     int v;
     if (!rt_exists(STATE_FILE)) return LV_NORMAL;
     if (read_small(LEVEL_FILE, b, sizeof b) > 0 && (v = parse_level(b)) > 0) return v;
@@ -134,7 +138,7 @@ static int actual_level(void)
 /* the level chosen by the user, applied again at the next login */
 static int saved_level(void)
 {
-    char b[8];
+    char b[32];
     int v;
     if (read_small(p_state, b, sizeof b) > 0 && (v = parse_level(b)) >= 0) return v;
     return LV_NORMAL;
@@ -142,11 +146,12 @@ static int saved_level(void)
 
 static void save_level(int l)
 {
-    char text[16];
-    struct rt_sb s;
+    char text[24];
     if (!*p_state) return;
-    sb_init(&s, text, sizeof text);
-    sb_num(&s, (unsigned long)l), sb_add(&s, "\n");
+    format_profile(text, l);
+    rt_size len = rt_strlen(text);
+    text[len] = '\n';
+    text[len + 1] = 0;
     mkdir_p(p_cfg_maxeco);
     write_file(p_state, text);
 }
@@ -521,7 +526,15 @@ static void screens_for_level(void)
 
 /* the icon fills up with the level, one icon per 10 % step (a level set by
  * hand in between shows the step under it) */
-static int icon_step(void) { return want / LV_STEP * LV_STEP; }
+static int icon_step(void)
+{
+    if (want <= LV_MAX) return want / LV_STEP * LV_STEP;
+    struct profile p = unpack_profile(want);
+    int peak = LV_STEP;
+    for (int i = CPU; i <= DDR; i++)
+        if (p.v[i] > peak) peak = p.v[i];
+    return peak / LV_STEP * LV_STEP;
+}
 
 /* the icon and the menu show the level asked for, so the wheel feels instant */
 static const char *icon_name(void)
@@ -537,6 +550,17 @@ static const char *tooltip_text(void)
     static char t[256];
     struct rt_sb s;
     sb_init(&s, t, sizeof t);
+    if (want > LV_MAX) {
+        static const char *const labels[] = {"CPU", "GPU", "RAM", "NVMe auto", "Quiet fans"};
+        struct profile p = unpack_profile(want);
+        sb_add(&s, busy ? "Switching to custom limits" : "Custom limits");
+        for (int i = 0; i < COMPONENTS; i++) {
+            if (!p.v[i]) continue;
+            sb_add(&s, "\n"), sb_add(&s, labels[i]);
+            if (i < NVME) sb_add(&s, " "), sb_num(&s, p.v[i]), sb_add(&s, "%");
+        }
+        return t;
+    }
     if (busy || want != level) {
         sb_add(&s, "Switching to "), sb_num(&s, (unsigned long)want), sb_add(&s, want ? "%" : "% (Off)");
         return t;
@@ -637,7 +661,11 @@ static void start_level(int target)
     if (busy) return;
     sb_init(&u, unit, sizeof unit);
     if (target == LV_NORMAL) sb_add(&u, "maxeco.service");
-    else sb_add(&u, "maxeco-level@"), sb_num(&u, (unsigned long)target), sb_add(&u, ".service");
+    else {
+        char text[24];
+        format_profile(text, target);
+        sb_add(&u, "maxeco-level@"), sb_add(&u, text), sb_add(&u, ".service");
+    }
     int pid = spawn_systemctl(target == LV_NORMAL ? "stop" : "start", unit);
     if (pid < 0) {
         notify("MaxEco", "Could not run systemctl.");
@@ -664,7 +692,9 @@ static void child_done(int ok)
     child_pid = 0, busy = 0;
     level = actual_level();
     int reached = ok && level == target;
-    if (!reached) {
+    if (!ok && level == target && target != LV_NORMAL) {
+        notify("Some limits could not be applied", "Check the driver messages in journalctl -u maxeco-level@*");
+    } else if (!reached) {
         if (target == LV_NORMAL) {
             notify("MaxEco could not go back to 0%",
                    "systemctl stop maxeco.service failed. Details in journalctl -u maxeco");
@@ -672,7 +702,8 @@ static void child_done(int ok)
             char t[48];
             struct rt_sb b;
             sb_init(&b, t, sizeof t);
-            sb_add(&b, "MaxEco could not switch to "), sb_num(&b, (unsigned long)target), sb_add(&b, "%");
+            if (target > LV_MAX) sb_add(&b, "Could not apply custom limits");
+            else sb_add(&b, "MaxEco could not switch to "), sb_num(&b, (unsigned long)target), sb_add(&b, "%");
             notify(t, "systemctl start failed. Details in journalctl -u maxeco -u maxeco-level@*");
         }
         want = level; /* do not keep trying */
@@ -686,7 +717,7 @@ static void child_done(int ok)
         display_restore();
         quit_now();
     }
-    if (reached) save_level(level);
+    if (reached || (target == level && level != LV_NORMAL)) save_level(level);
     if (want != level) {
         start_level(want); /* the user moved on while this one ran */
         return;
@@ -729,12 +760,61 @@ static void restart(void)
     rt_exit(1);
 }
 
+/* The unprivileged Qt child only proposes a profile. The tray owns the
+ * systemctl queue, rollback on Quit, display handling and login state. */
+static void open_controls(void)
+{
+    int f[2];
+    if (controls_pid > 0 || busy || want_quit) return;
+    if (rt_pipe(f) < 0) return;
+    int pid = rt_fork();
+    if (!pid) {
+        unsigned long none = 0;
+        char current[24];
+        format_profile(current, level);
+        char *args[] = {(char *)controls_path, current, 0};
+        rt_sigmask(RT_SIG_SETMASK, &none);
+        rt_dup2(f[1], 1);
+        rt_execve(args[0], args, rt_envp);
+        rt_exit(127);
+    }
+    rt_close(f[1]);
+    if (pid < 0) {
+        rt_close(f[0]);
+        notify("MaxEco", "Could not open hardware controls.");
+        return;
+    }
+    controls_cancelled = 0;
+    controls_pid = pid;
+    controls_fd = f[0];
+    refresh_ui();
+}
+
+static void controls_done(int st)
+{
+    char text[32];
+    int n = (int)rt_read(controls_fd, text, sizeof text - 1);
+    rt_close(controls_fd);
+    controls_pid = 0;
+    refresh_ui();
+    if (controls_cancelled || want_quit || st == (1 << 8)) return; /* Cancel */
+    if (st || n <= 0 || n == (int)sizeof text - 1) {
+        notify("MaxEco", "Hardware controls require Qt 6 Widgets.");
+        return;
+    }
+    text[n] = 0;
+    int next = parse_profile(text);
+    if (next >= 0) go(next);
+}
+
 static void reap_children(void)
 {
     int st, pid;
     while ((pid = rt_wait(-1, &st, RT_WNOHANG)) > 0)
         if (pid == child_pid) {
             child_done((st & 0x7f) == 0 && ((st >> 8) & 0xff) == 0);
+        } else if (pid == controls_pid) {
+            controls_done(st);
         } else if (pid == update_pid) {
             update_pid = 0;
             if ((st & 0x7f) == 0 && ((st >> 8) & 0xff) == 10) restart_wanted = 1;
@@ -745,7 +825,7 @@ static void reap_children(void)
  * 0 %; a level set by hand in between moves to the next step */
 static void on_scroll(int delta)
 {
-    if (!delta || want_quit) return;
+    if (!delta || want_quit || controls_pid || want > LV_MAX) return;
     if ((delta > 0) != (scroll_acc > 0)) scroll_acc = 0;
     scroll_acc += delta;
     int t = want;
@@ -759,10 +839,12 @@ static void on_scroll(int delta)
 static void on_click(int id)
 {
     if (id >= ID_L0 && id <= ID_L100) {
+        if (controls_pid) controls_cancelled = 1, rt_kill(controls_pid, RT_SIGTERM);
         go((id - ID_L0) * LV_STEP);
         return;
     }
     switch (id) {
+    case ID_CONTROLS: open_controls(); break;
     case ID_HZ:
         hz60 = !hz60;
         save_hz(hz60);
@@ -781,6 +863,7 @@ static void on_click(int id)
         break;
     case ID_UPDATE: run_update(0); break;
     case ID_QUIT:
+        if (controls_pid) controls_cancelled = 1, rt_kill(controls_pid, RT_SIGTERM);
         want_quit = 1;
         save_level(LV_NORMAL);
         if (busy) break;
@@ -821,6 +904,12 @@ static int item_props(struct db_w *w, int id, const char *key)
     switch (id) {
     case ID_ROOT:
         p[n++] = (typeof(p[0])){"children-display", 's', "submenu", 0};
+        break;
+    case ID_CONTROLS:
+        p[n++] = (typeof(p[0])){"label", 's', "Hardware Controls…", 0};
+        p[n++] = (typeof(p[0])){"toggle-type", 's', "radio", 0};
+        p[n++] = (typeof(p[0])){"toggle-state", 'i', 0, want > LV_MAX};
+        p[n++] = (typeof(p[0])){"enabled", 'b', 0, !busy && !controls_pid && !want_quit};
         break;
     case ID_HZ:
         p[n++] = (typeof(p[0])){"label", 's', "60 Hz Screens at 100%", 0};
@@ -1221,6 +1310,7 @@ int main(int argc, char **argv)
     if (rt_getenv("MAXECO_LEVEL")) LEVEL_FILE = rt_getenv("MAXECO_LEVEL");
     if (rt_getenv("MAXECO_SYSTEMCTL")) systemctl_path = rt_getenv("MAXECO_SYSTEMCTL");
     if (rt_getenv("MAXECO_KSCREEN")) kscreen_path = rt_getenv("MAXECO_KSCREEN");
+    if (rt_getenv("MAXECO_CONTROLS")) controls_path = rt_getenv("MAXECO_CONTROLS");
     if (rt_getenv("MAXECO_UPDATE")) update_path = rt_getenv("MAXECO_UPDATE");
     debug = rt_getenv("MAXECO_DEBUG") != 0;
     if (argc > 1) {
@@ -1239,7 +1329,7 @@ int main(int argc, char **argv)
         static const char use[] = "usage: maxeco [--version | --restore-display]\n"
                                   "Tray switch for the power level. The menu has the levels 0% (off) to\n"
                                   "100% (lowest power), 60 Hz Screens at 100%, Start With System,\n"
-                                  "Check for Updates and Quit.\n";
+                                  "Hardware Controls, Check for Updates and Quit.\n";
         rt_write_all(rt_streq(a, "--help") ? 1 : 2, use, sizeof use - 1);
         return rt_streq(a, "--help") ? 0 : 2;
     }
@@ -1319,7 +1409,7 @@ int main(int argc, char **argv)
                     return 0; /* session ends: keep the saved level */
             }
         }
-        if (restart_wanted && !busy && !want_quit) restart();
+        if (restart_wanted && !busy && !want_quit && !controls_pid) restart();
         if (f[0].revents && db_read(&sess, on_session_msg) < 0) return 0;
     }
 }

@@ -2,6 +2,7 @@
  * maxeco.service, maxeco-level@.service and maxeco-resume.service.
  *
  *   maxeco-helper save         save the current settings once (0 %, Normal)
+ *   maxeco-helper level cCPU.GPU.DDR.NVME.FANS   independent profile
  *   maxeco-helper level N      apply N % (1 to 100), saving first when nothing is saved
  *   maxeco-helper level eco    same as 50 (MaxEco 1.3 and older)
  *   maxeco-helper level max    same as 100
@@ -51,6 +52,7 @@
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "profile.h"
 
 /* a GNU extension, declared here because _GNU_SOURCE is off (see above) */
 int versionsort(const struct dirent **, const struct dirent **);
@@ -62,6 +64,13 @@ static const char *sysroot = "";        /* test hook, ignored for root */
 static const char *rundir = "/run/maxeco";
 static int no_nvml;
 static int failures;
+static int probing;
+static int writable(const char *path)
+{
+    if (!probing) return access(path, W_OK) == 0;
+    struct stat st;
+    return stat(path, &st) == 0 && (st.st_mode & S_IWUSR);
+}
 
 /* the level in percent: 1 to 100 (0 = Normal, nothing changed) */
 #define LEVEL_ECO 50  /* "eco" of MaxEco 1.3 and older */
@@ -141,7 +150,7 @@ static int plan_add(const char *path, const char *val)
 {
     char cur[128];
     if (nplan >= MAX_ITEMS || strlen(path) >= sizeof plan[0].path || strlen(val) >= sizeof plan[0].val ||
-        access(path, W_OK) != 0 || read_value(path, cur, sizeof cur) < 0)
+        !writable(path) || read_value(path, cur, sizeof cur) < 0)
         return -1;
     struct change *c = &plan[nplan++];
     snprintf(c->path, sizeof c->path, "%s", path);
@@ -222,7 +231,7 @@ static void amd_cap_dir(const char *dev, char *out, size_t cap)
     if (snprintf(base, sizeof base, "%s/hwmon", dev) >= (int)sizeof base || !(d = opendir(base))) return;
     while ((e = readdir(d))) {
         if (strncmp(e->d_name, "hwmon", 5) != 0 || join3(path, sizeof path, base, e->d_name, "power1_cap") != 0 ||
-            access(path, W_OK) != 0)
+            !writable(path))
             continue;
         if (snprintf(out, cap, "%s/%s", base, e->d_name) >= (int)cap) out[0] = 0;
         break;
@@ -274,11 +283,10 @@ static int epp_rank(const char *v)
 
 /* Builds the list for level pct, in the order it must be applied (and
  * restored): governor before EPP, then the frequency limit. */
-static void build_plan(int pct)
+static void plan_cpu(int pct)
 {
     char base[256], path[300], val[256];
     struct dirent **pol = NULL;
-    nplan = 0;
     level_pct = pct;
     if (sys_path(base, sizeof base, "/sys/devices/system/cpu/cpufreq") < 0) return;
     int np = scandir(base, &pol, policy_filter, versionsort);
@@ -331,6 +339,12 @@ static void build_plan(int pct)
     for (int i = 0; i < np; i++) free(pol[i]);
     free(pol);
 
+}
+
+static void plan_gpu(int pct)
+{
+    char base[256];
+    level_pct = pct;
     struct dirent **cards = NULL;
     if (sys_path(base, sizeof base, "/sys/class/drm") < 0) return;
     int nc = scandir(base, &cards, card_filter, versionsort);
@@ -339,7 +353,76 @@ static void build_plan(int pct)
         free(cards[i]);
     }
     free(cards);
-    plan_fans();
+}
+
+/* Only use the memory controller's own advertised steps. A GPU or fabric
+ * devfreq device must never be mistaken for system RAM. */
+static int memory_controller(const char *name)
+{
+    const char *suffix = strrchr(name, '.');
+    if (suffix) name = suffix + 1;
+    return !strcmp(name, "dmc") || !strcmp(name, "ddr") || !strcmp(name, "dram-controller");
+}
+
+static void plan_memory(int pct)
+{
+    char dir[256], path[340], table[4096], value[64];
+    DIR *d;
+    if (sys_path(dir, sizeof dir, "/sys/class/devfreq") || !(d = opendir(dir))) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!memory_controller(e->d_name) ||
+            join3(path, sizeof path, dir, e->d_name, "min_freq")) continue;
+        long floor = read_long(path);
+        if (floor < 0 || join3(path, sizeof path, dir, e->d_name, "available_frequencies") ||
+            read_value(path, table, sizeof table) || !*table || strlen(table) >= sizeof table - 1 ||
+            join3(path, sizeof path, dir, e->d_name, "max_freq") ||
+            base_value(path, value, sizeof value)) continue;
+        char *end;
+        long cap = strtol(value, &end, 10);
+        if (end == value || *end || cap < 0) continue;
+        long steps[256], lo = 0, hi = 0;
+        int count = 0;
+        char *s = table;
+        while (*s && count < 256) {
+            long f = strtol(s, &end, 10);
+            if (end == s || f <= 0 || f > 10000000000L) break;
+            s = end;
+            while (*s == ' ' || *s == '\t') s++;
+            if (f < floor || (cap && f > cap)) continue;
+            if (!lo || f < lo) lo = f;
+            if (f > hi) hi = f;
+            steps[count++] = f;
+        }
+        if (*s || hi <= lo) continue;
+        long target = toward(hi, lo, pct), want = lo;
+        for (int i = 0; i < count; i++)
+            if (steps[i] <= target && steps[i] > want) want = steps[i];
+        snprintf(value, sizeof value, "%ld", want);
+        plan_add(path, value);
+    }
+    closedir(d);
+}
+
+/* Opt in to runtime PM only for local PCIe NVMe controllers. The driver
+ * decides when it is safe to idle. Never issue disk or firmware commands. */
+static void plan_nvme(void)
+{
+    char dir[256], path[340], v[64];
+    DIR *d;
+    if (sys_path(dir, sizeof dir, "/sys/class/nvme") || !(d = opendir(dir))) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *name = e->d_name;
+        if (strncmp(name, "nvme", 4) || !name[4] || name[4 + strspn(name + 4, "0123456789")] ||
+            join3(path, sizeof path, dir, name, "transport") || read_value(path, v, sizeof v) ||
+            strcmp(v, "pcie") || join3(path, sizeof path, dir, name, "device/power/runtime_status") ||
+            read_value(path, v, sizeof v) || (strcmp(v, "active") && strcmp(v, "suspended")) ||
+            join3(path, sizeof path, dir, name, "device/power/control") || read_value(path, v, sizeof v) ||
+            (strcmp(v, "on") && strcmp(v, "auto"))) continue;
+        plan_add(path, "auto");
+    }
+    closedir(d);
 }
 
 /* ------------------------------------------------------ motherboard fans */
@@ -384,7 +467,7 @@ static void plan_fans(void)
         if (bad || read_value(path, val, sizeof val) < 0 || strncmp(val, "nct67", 5) != 0) continue;
         int src = cpu_temp_input(hw);
         if (!src) {
-            printf("fans on %s: no processor temperature input, left alone\n", val);
+            if (!probing) printf("fans on %s: no processor temperature input, left alone\n", val);
             continue;
         }
         for (int c = 1; c <= 7 && nfans < MAX_FANS; c++) {
@@ -402,7 +485,7 @@ static void plan_fans(void)
             for (int k = 0; k < 13; k++) {
                 char cur[128];
                 if (snprintf(files[k], sizeof files[k], "%s%s", pwm, parts[k]) >= (int)sizeof files[k] ||
-                    access(files[k], W_OK) != 0 || read_value(files[k], cur, sizeof cur) < 0)
+                    !writable(files[k]) || read_value(files[k], cur, sizeof cur) < 0)
                     ok = 0;
             }
             if (!ok || strlen(pwm) >= sizeof fan_pwm[0]) continue;
@@ -471,17 +554,10 @@ static struct {
     nvret (*reset_gr)(nvdev);
     nvret (*lock_mem)(nvdev, unsigned, unsigned);
     nvret (*reset_mem)(nvdev);
-    /* fans: optional, older drivers do not have them */
-    nvret (*fan_count)(nvdev, unsigned *);
-    nvret (*fan_policy)(nvdev, unsigned, unsigned *);
-    nvret (*fan_target)(nvdev, unsigned, unsigned *);
-    nvret (*fan_auto)(nvdev, unsigned);
-    nvret (*fan_set)(nvdev, unsigned, unsigned);
 } nv;
-#define NV_FAN_MANUAL 1 /* NVML_FAN_POLICY_MANUAL */
-#define MAX_NVFANS 32
-static struct { unsigned gpu, fan, policy, speed; } nvfan[MAX_NVFANS];
-static int nnvfans;
+static int nv_active, nv_pending;
+enum { NV_POWER = 1, NV_MEMORY = 2, NV_GRAPHICS = 4 };
+static unsigned nv_changed[MAX_GPUS];
 
 static int nv_open(void)
 {
@@ -505,12 +581,6 @@ static int nv_open(void)
     SYM(reset_mem, "nvmlDeviceResetMemoryLockedClocks");
 #undef SYM
     *(void **)&nv.pl_default = dlsym(nv.lib, "nvmlDeviceGetPowerManagementDefaultLimit");
-    *(void **)&nv.fan_count = dlsym(nv.lib, "nvmlDeviceGetNumFans");
-    *(void **)&nv.fan_policy = dlsym(nv.lib, "nvmlDeviceGetFanControlPolicy_v2");
-    *(void **)&nv.fan_target = dlsym(nv.lib, "nvmlDeviceGetTargetFanSpeed");
-    *(void **)&nv.fan_auto = dlsym(nv.lib, "nvmlDeviceSetDefaultFanSpeed_v2");
-    *(void **)&nv.fan_set = dlsym(nv.lib, "nvmlDeviceSetFanSpeed_v2");
-    if (!nv.fan_count || !nv.fan_policy || !nv.fan_target || !nv.fan_auto || !nv.fan_set) nv.fan_count = NULL;
     if (nv.init() != 0) goto fail;
     return 1;
 fail:
@@ -566,33 +636,16 @@ static void nv_save(void)
 {
     for (unsigned i = 0; i < nv_count(); i++) {
         nvdev d;
-        unsigned nf = 0;
         if (nv.handle(i, &d) != 0) continue;
         if (nv.pl_get(d, &nv_saved_mw[i]) == 0) nv_saved[i] = 1;
-        if (!nv.fan_count || nv.fan_count(d, &nf) != 0) continue;
-        for (unsigned f = 0; f < nf && nnvfans < MAX_NVFANS; f++) {
-            unsigned pol = 0, speed = 0;
-            if (nv.fan_policy(d, f, &pol) != 0) continue;
-            if (pol == NV_FAN_MANUAL && nv.fan_target(d, f, &speed) != 0) continue;
-            nvfan[nnvfans].gpu = i, nvfan[nnvfans].fan = f;
-            nvfan[nnvfans].policy = pol, nvfan[nnvfans].speed = speed;
-            nnvfans++;
-        }
+        nv_active = 1;
     }
 }
 
-/* the GPU's fans back to what was saved: the same manual speed, or automatic */
-static void nv_fans_back(unsigned i, nvdev d, int quiet)
+static void nv_result(const char *what, unsigned i, nvret r, unsigned field)
 {
-    for (int k = 0; nv.fan_count && k < nnvfans; k++) {
-        if (nvfan[k].gpu != i) continue;
-        if (nvfan[k].policy == NV_FAN_MANUAL) {
-            nv_check("fan speed", i, nv.fan_set(d, nvfan[k].fan, nvfan[k].speed));
-            if (!quiet) printf("nvidia gpu%u: fan%u back to %u%%\n", i, nvfan[k].fan, nvfan[k].speed);
-        } else {
-            nv_check("fan automatic", i, nv.fan_auto(d, nvfan[k].fan));
-        }
-    }
+    if (!r) nv_changed[i] |= field;
+    else nv_check(what, i, r);
 }
 
 static void nv_level(int pct)
@@ -601,7 +654,7 @@ static void nv_level(int pct)
         nvdev d;
         unsigned lo = 0, hi = 0, def = 0, mem[64], gr[512], nm = 64, ng = 512;
         if (nv.handle(i, &d) != 0) continue;
-        if (nv.pl_range(d, &lo, &hi) == 0 && lo) {
+        if (nv_saved[i] && nv.pl_range(d, &lo, &hi) == 0 && lo) {
             unsigned want = lo;
             if (pct < LEVEL_MAX) {
                 if (!(nv.pl_default && nv.pl_default(d, &def) == 0 && def)) def = hi;
@@ -610,28 +663,20 @@ static void nv_level(int pct)
                 if (hi && want > hi) want = hi;
                 if (nv_saved[i] && nv_saved_mw[i] >= lo && nv_saved_mw[i] < want) want = nv_saved_mw[i];
             }
-            nv_check("power limit", i, nv.pl_set(d, want));
+            nv_result("power limit", i, nv.pl_set(d, want), NV_POWER);
             printf("nvidia gpu%u: power limit %u W\n", i, want / 1000);
         }
         if (nv.mem_clocks(d, &nm, mem) == 0 && nm) {
             unsigned mlo = min_of(mem, nm), mhi = pct < LEVEL_MAX ? clock_toward(mem, nm, pct) : mlo;
-            nv_check("memory clock lock", i, nv.lock_mem(d, mlo, mhi));
+            nv_result("memory clock lock", i, nv.lock_mem(d, mlo, mhi), NV_MEMORY);
             if (nv.gr_clocks(d, mhi, &ng, gr) == 0 && ng) {
                 unsigned glo = min_of(gr, ng), ghi = pct < LEVEL_MAX ? clock_toward(gr, ng, pct) : glo;
-                nv_check("graphics clock lock", i, nv.lock_gr(d, glo, ghi));
+                nv_result("graphics clock lock", i, nv.lock_gr(d, glo, ghi), NV_GRAPHICS);
                 if (pct < LEVEL_MAX)
                     printf("nvidia gpu%u: graphics clock %u to %u MHz, memory %u to %u MHz\n", i, glo, ghi, mlo, mhi);
                 else
                     printf("nvidia gpu%u: clocks locked at %u MHz graphics, %u MHz memory\n", i, glo, mlo);
             }
-        }
-        /* the fans stay as the user had them (put back in case something
-         * changed them, e.g. an older MaxEco that used the automatic curve);
-         * every level draws less than Normal, so they are enough */
-        unsigned nf = 0;
-        if (nv.fan_count && nv.fan_count(d, &nf) == 0 && nf) {
-            nv_fans_back(i, d, 1);
-            printf("nvidia gpu%u: fans as they were\n", i);
         }
     }
 }
@@ -641,13 +686,12 @@ static void nv_restore(void)
     for (unsigned i = 0; i < nv_count(); i++) {
         nvdev d;
         if (nv.handle(i, &d) != 0) continue;
-        nv_check("graphics clock reset", i, nv.reset_gr(d));
-        nv_check("memory clock reset", i, nv.reset_mem(d));
-        if (nv_saved[i]) {
+        if (nv_changed[i] & NV_GRAPHICS) nv_check("graphics clock reset", i, nv.reset_gr(d));
+        if (nv_changed[i] & NV_MEMORY) nv_check("memory clock reset", i, nv.reset_mem(d));
+        if (nv_saved[i] && (nv_changed[i] & NV_POWER)) {
             nv_check("power limit", i, nv.pl_set(d, nv_saved_mw[i]));
             printf("nvidia gpu%u: clocks unlocked, power limit back to %u W\n", i, nv_saved_mw[i] / 1000);
         }
-        nv_fans_back(i, d, 0);
     }
 }
 
@@ -666,16 +710,19 @@ static int save_state(void)
     }
     fchmod(fileno(f), 0644);
     fprintf(f, "# maxeco saved settings, restored by: maxeco-helper off\n");
-    /* every setting any level changes; a path listed twice (fan modes) is
-     * restored twice, in this order */
-    for (int i = 0; i < nplan; i++) {
-        char cur[128];
-        if (read_value(plan[i].path, cur, sizeof cur) == 0) fprintf(f, "file\t%s\t%s\n", plan[i].path, cur);
+    for (int i = 0; i < nitems; i++)
+        fprintf(f, "file\t%s\t%s\n", items[i].path, items[i].value);
+    if (nv_active) {
+        fprintf(f, "nvactive\t0\t1\n");
+        /* A process interruption during NVML writes leaves the conservative
+         * 1.4 restore policy until the completed mask is committed. */
+        if (!nv_pending) {
+            for (unsigned i = 0; i < MAX_GPUS; i++)
+                fprintf(f, "nvchanged\t%u\t%u\n", i, nv_changed[i]);
+        }
     }
     for (unsigned i = 0; i < MAX_GPUS; i++)
         if (nv_saved[i]) fprintf(f, "nvidia\t%u\t%u\n", i, nv_saved_mw[i]);
-    for (int i = 0; i < nnvfans; i++)
-        fprintf(f, "nvfan\t%u\t%u %u %u\n", nvfan[i].gpu, nvfan[i].fan, nvfan[i].policy, nvfan[i].speed);
     if (fclose(f) != 0 || rename(tmp_path, state_path) != 0) {
         printf("cannot write %s: %s\n", state_path, strerror(errno));
         unlink(tmp_path);
@@ -696,8 +743,9 @@ static int load_state(void)
     FILE *f = fopen(state_path, "re");
     char line[512];
     if (!f) return -1;
-    nitems = nnvfans = 0;
+    nitems = nv_active = 0;
     memset(nv_saved, 0, sizeof nv_saved);
+    int legacy_nv = 1;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
         char *a = strchr(line, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
@@ -709,17 +757,19 @@ static int load_state(void)
             nitems++;
         } else if (strcmp(line, "nvidia") == 0) {
             unsigned i = (unsigned)strtoul(a, NULL, 10);
-            if (i < MAX_GPUS) nv_saved[i] = 1, nv_saved_mw[i] = (unsigned)strtoul(b, NULL, 10);
-        } else if (strcmp(line, "nvfan") == 0 && nnvfans < MAX_NVFANS) {
-            unsigned g = (unsigned)strtoul(a, NULL, 10), fan, pol, speed;
-            if (g < MAX_GPUS && sscanf(b, "%u %u %u", &fan, &pol, &speed) == 3 && speed <= 100) {
-                nvfan[nnvfans].gpu = g, nvfan[nnvfans].fan = fan;
-                nvfan[nnvfans].policy = pol, nvfan[nnvfans].speed = speed;
-                nnvfans++;
-            }
+            if (i < MAX_GPUS) nv_active = nv_saved[i] = 1, nv_saved_mw[i] = (unsigned)strtoul(b, NULL, 10);
+        } else if (!strcmp(line, "nvchanged")) {
+            unsigned i = (unsigned)strtoul(a, NULL, 10);
+            if (i < MAX_GPUS) nv_changed[i] = (unsigned)strtoul(b, NULL, 10);
+            legacy_nv = 0;
+        } else if (!strcmp(line, "nvactive") || !strcmp(line, "nvfan")) {
+            nv_active = 1;
         }
     }
     fclose(f);
+    /* 1.4 tried all three settings without recording individual results. */
+    if (nv_active && legacy_nv)
+        for (int i = 0; i < MAX_GPUS; i++) nv_changed[i] = NV_POWER | NV_GRAPHICS | NV_MEMORY;
     return 0;
 }
 
@@ -728,6 +778,7 @@ static int load_state(void)
 static int parse_level(const char *v)
 {
     char *end;
+    if (*v == 'c') return parse_profile(v);
     if (strcmp(v, "eco") == 0) return LEVEL_ECO;
     if (strcmp(v, "max") == 0) return LEVEL_MAX;
     if (*v < '0' || *v > '9' || strlen(v) > 3) return -1;
@@ -737,21 +788,27 @@ static int parse_level(const char *v)
 
 static int read_level(void)
 {
-    char v[16];
+    char v[32];
     int n;
     if (read_value(level_path, v, sizeof v) == 0 && (n = parse_level(v)) > 0) return n;
     return LEVEL_MAX; /* MaxEco 1.1 saved no level and had only this one */
 }
 
-static void write_level(int level)
+static int write_level(int level)
 {
     char tmp[320];
     snprintf(tmp, sizeof tmp, "%s.tmp", level_path);
     FILE *f = fopen(tmp, "we");
-    if (!f) return;
+    if (!f) return -1;
     fchmod(fileno(f), 0644);
-    fprintf(f, "%d\n", level);
-    if (fclose(f) != 0 || rename(tmp, level_path) != 0) unlink(tmp);
+    char text[24];
+    format_profile(text, level);
+    fprintf(f, "%s\n", text);
+    if (fclose(f) != 0 || rename(tmp, level_path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------ commands */
@@ -766,7 +823,7 @@ static int group_in_place(int from, int to)
     return 1;
 }
 
-static void apply_plan(int level)
+static void apply_plan(void)
 {
     int ok = 0, same = 0, bad = 0;
     for (int i = 0; i < nplan;) {
@@ -801,68 +858,155 @@ static void apply_plan(int level)
             }
         }
     }
-    printf("%d %% settings applied: %d, already set: %d, failed: %d\n", level, ok, same, bad);
+    printf("settings applied: %d, already set: %d, failed: %d\n", ok, same, bad);
+}
+
+static int component_of(const char *path)
+{
+    const char *rel = path + strlen(sysroot);
+    if (strstr(rel, "/class/drm/")) return GPU;
+    if (strstr(rel, "/class/devfreq/")) return DDR;
+    if (strstr(rel, "/class/nvme/")) return NVME;
+    if (strstr(rel, "/class/hwmon/")) return FANS;
+    return CPU;
+}
+
+static void build_plan(struct profile p)
+{
+    nplan = nfans = 0;
+    if (p.v[CPU]) plan_cpu(p.v[CPU]);
+    if (p.v[GPU]) plan_gpu(p.v[GPU]);
+    if (p.v[DDR]) plan_memory(p.v[DDR]);
+    if (p.v[NVME]) plan_nvme();
+    if (p.v[FANS]) plan_fans();
+}
+
+static int capabilities(void)
+{
+    probing = 1;
+    for (int i = 0; i < COMPONENTS; i++) {
+        struct profile p = {{0}};
+        p.v[i] = i < NVME ? 100 : 1;
+        build_plan(p);
+        int supported = nplan > 0;
+        if (i == GPU && !supported && nv_open()) {
+            supported = nv_count() > 0;
+            nv_close();
+        }
+        printf("%d\n", supported);
+    }
+    return 0;
+}
+
+/* A component gets a fresh baseline each time it is enabled. Freeze its
+ * set of files until disabled, including the two writes to each fan mode. */
+static int snapshot(void)
+{
+    int seen[COMPONENTS] = {0};
+    for (int i = 0; i < nitems; i++) seen[component_of(items[i].path)] = 1;
+    for (int i = 0; i < nplan; i++) {
+        if (seen[component_of(plan[i].path)]) continue;
+        if (nitems >= MAX_ITEMS) return -1;
+        struct item *item = &items[nitems++];
+        strcpy(item->path, plan[i].path);
+        if (read_value(item->path, item->value, sizeof item->value)) return -1;
+    }
+    if (nv.lib && !nv_active) nv_save();
+    return save_state();
+}
+
+/* Restore only components leaving the profile. Drop their snapshots so
+ * a later Off cannot overwrite changes by other tools while disabled. */
+static int release_unused(struct profile keep)
+{
+    int before = failures, count = 0;
+    if (!keep.v[GPU] && nv_active) {
+        if (!nv.lib) failures++;
+        else nv_restore();
+        nv_close();
+        nv_active = 0;
+        memset(nv_changed, 0, sizeof nv_changed);
+        memset(nv_saved, 0, sizeof nv_saved);
+    }
+    for (int i = 0; i < nitems; i++) {
+        struct item *it = &items[i];
+        if (keep.v[component_of(it->path)]) {
+            items[count++] = *it;
+        } else if (write_value(it->path, it->value) && errno != ENOENT && errno != ENODEV) {
+            printf("cannot restore %s: %s\n", it->path, strerror(errno));
+            failures++;
+        }
+    }
+    nitems = count;
+    return failures == before ? 0 : -1;
 }
 
 static int cmd_save(void)
 {
-    if (state_exists()) {
-        printf("previous settings already saved in %s\n", state_path);
-        return 0;
-    }
-    nitems = 0;
-    build_plan(LEVEL_MAX); /* every level plans the same files */
-    int have_nv = nv_open();
-    if (have_nv) nv_save();
-    int r = save_state();
+    if (state_exists()) return 0;
+    build_plan(unpack_profile(100));
+    nv_open();
+    int r = snapshot();
     nv_close();
-    if (r < 0) return 1;
-    printf("previous settings saved in %s\n", state_path);
-    return 0;
+    return r != 0;
+}
+
+static void print_level(int level)
+{
+    char text[24];
+    format_profile(text, level);
+    printf("level: %s%s\n", text, level > 100 ? "" : " %");
 }
 
 static int cmd_level(int level)
 {
-    if (!state_exists() && cmd_save() != 0) return 1;
-    if (load_state() < 0) {
-        printf("cannot read %s\n", state_path);
-        return 1;
+    struct profile p = unpack_profile(level);
+    if (state_exists() && load_state() < 0) return 1;
+    if (p.v[GPU] || nv_active) nv_open();
+    build_plan(p);
+    if (level > LEVEL_MAX) {
+        int found[COMPONENTS] = {0};
+        for (int i = 0; i < nplan; i++)
+            if (plan[i].val[0]) found[component_of(plan[i].path)] = 1;
+        if (p.v[GPU] && nv_count()) found[GPU] = 1;
+        for (int i = 0; i < COMPONENTS; i++) {
+            if (p.v[i] && !found[i]) {
+                printf("no compatible limit for component %d at this level\n", i);
+                return 1;
+            }
+        }
     }
-    build_plan(level); /* with the saved values as the originals */
-    apply_plan(level);
+    if (release_unused(p)) return 1;
+    nv_pending = p.v[GPU] && nv.lib;
+    if (snapshot()) return 1;
+    if (write_level(level)) return 1;
+    apply_plan();
     check_fans();
-    if (nv_open()) {
-        nv_level(level);
-        nv_close();
+    if (p.v[GPU] && nv_active && nv.lib) {
+        nv_level(p.v[GPU]);
+        nv_pending = 0;
+        if (save_state()) return 1;
     }
-    write_level(level);
-    printf("level: %d %%\n", level);
-    return 0;
+    nv_close();
+    print_level(level);
+    return failures ? 1 : 0;
 }
 
 static int cmd_off(void)
 {
     if (load_state() < 0) {
+        if (state_exists()) return 1;
         unlink(level_path);
         printf("MaxEco is not on, nothing to restore\n");
         return 0;
     }
-    if (nv_open()) {
-        nv_restore();
-        nv_close();
-    }
-    int ok = 0;
-    for (int i = 0; i < nitems; i++) {
-        if (write_value(items[i].path, items[i].value) == 0) {
-            ok++;
-        } else {
-            failures++;
-            printf("cannot restore %s to %s: %s\n", items[i].path, items[i].value, strerror(errno));
-        }
-    }
+    if (nv_active) nv_open();
+    struct profile off = {{0}};
+    int r = release_unused(off);
+    nv_close();
+    if (r) return 1;
     unlink(level_path);
     unlink(state_path);
-    printf("settings restored: %d of %d\n", ok, nitems);
     return 0;
 }
 
@@ -873,7 +1017,8 @@ static int cmd_status(void)
         printf("level: 0 %% (Normal)\n");
         return 0;
     }
-    printf("level: %d %%\nsaved settings:\n", read_level());
+    print_level(read_level());
+    puts("saved settings:");
     char line[512];
     while (fgets(line, sizeof line, f))
         if (line[0] != '#') fputs(line, stdout);
@@ -894,19 +1039,25 @@ int main(int argc, char **argv)
     snprintf(tmp_path, sizeof tmp_path, "%s/state.tmp", rundir);
     snprintf(level_path, sizeof level_path, "%s/level", rundir);
     const char *cmd = argc > 1 ? argv[1] : "", *arg = argc > 2 ? argv[2] : "";
+    if (!strcmp(cmd, "capabilities")) {
+        if (state_exists()) load_state();
+        return capabilities();
+    }
     if (strcmp(cmd, "status") != 0) { /* one change at a time */
         char lock[310];
         snprintf(lock, sizeof lock, "%s/lock", rundir);
         mkdir(rundir, 0755);
         int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        if (fd >= 0) flock(fd, LOCK_EX);
+        if (fd < 0 || flock(fd, LOCK_EX) < 0) return 1;
     }
+    /* A previous failed stop may have left a snapshot to restore. */
+    if (!strcmp(cmd, "prepare")) return state_exists() ? cmd_off() : 0;
     if (strcmp(cmd, "save") == 0) return cmd_save();
     if (strcmp(cmd, "level") == 0 && argc == 3 && parse_level(arg) > 0) return cmd_level(parse_level(arg));
     if (strcmp(cmd, "on") == 0) return cmd_level(LEVEL_MAX);
     if (strcmp(cmd, "resume") == 0) return state_exists() ? cmd_level(read_level()) : 0;
     if (strcmp(cmd, "off") == 0) return cmd_off();
     if (strcmp(cmd, "status") == 0) return cmd_status();
-    fprintf(stderr, "usage: maxeco-helper save | level 1..100 | off | resume | status\n");
+    fprintf(stderr, "usage: maxeco-helper save | capabilities | level 1..100 or cCPU.GPU.DDR.NVME.FANS | off | resume | status\n");
     return 2;
 }

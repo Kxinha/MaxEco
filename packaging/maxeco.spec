@@ -1,13 +1,13 @@
 # Built by packaging/build.sh (rpmbuild -bb, Source0 = the release tarball).
 # Release has no %%{?dist}, so one rpm serves Fedora, openSUSE and the rest.
 %global debug_package %{nil}
-# Qt 6 is only for the update window, which falls back on notifications without it
+# Qt 6 is optional for the controls and update windows
 %global __requires_exclude ^libQt6
 
 Name:           maxeco
-Version:        1.4.0
+Version:        1.5.0
 Release:        1
-Summary:        Tray slider from 0% to 100% power saving for the CPU, GPUs and fans
+Summary:        Power saving presets and independent hardware controls
 License:        MIT
 URL:            https://github.com/Kxinha/MaxEco
 Source0:        %{name}-%{version}.tar.gz
@@ -26,7 +26,7 @@ to 100% (the CPU and the graphics cards at the lowest power the hardware
 allows), in steps of 10%. Going back to 0% puts everything back exactly as
 it was.
 
-The tray program is freestanding C (about 64 KB of memory, no CPU while
+The tray program is freestanding C (under 1 MB of memory, no CPU while
 idle). A small root helper, started through systemd and allowed by a polkit
 rule, changes the CPU frequency limits, the AMD and NVIDIA (through NVML)
 graphics card limits and the Nuvoton motherboard fan curves.
@@ -37,6 +37,7 @@ graphics card limits and the Nuvoton motherboard fan curves.
 %build
 # packaging/build.sh hands over an update window built against the oldest Qt 6, so it runs on all
 %{?maxeco_dialog:install -Dm755 %{maxeco_dialog} build/update-dialog}
+%{?maxeco_dialog:install -Dm755 $(dirname %{maxeco_dialog})/controls build/controls}
 make
 
 %check
@@ -48,7 +49,7 @@ strip --strip-all %{buildroot}/usr/lib/maxeco/maxeco-helper
 # %%license below puts the same file in the same place
 rm -f %{buildroot}/usr/share/licenses/maxeco/LICENSE
 # the update window is there only when Qt 6 was
-if [ -e %{buildroot}/usr/lib/maxeco/update-dialog ]; then echo /usr/lib/maxeco/update-dialog; fi > dialog.files
+if [ -e %{buildroot}/usr/lib/maxeco/update-dialog ]; then echo /usr/lib/maxeco/update-dialog; echo /usr/lib/maxeco/controls; fi > dialog.files
 
 %post
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -92,6 +93,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/share/icons/hicolor/scalable/apps/maxeco-tray-100.svg
 
 %changelog
+* Sun Dec 20 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.5.0-1
+- Independent hardware controls and per-component restore
+
 * Fri Dec 11 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.4.0-1
 - levels in percent, 0% (off) to 100% (lowest power) in steps of 10%, instead of Normal, Eco and MaxEco
 - every limit goes N% of the way from where it was down to the lowest the hardware accepts
