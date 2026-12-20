@@ -8,20 +8,37 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLocale>
 #include <QProcess>
 #include <QPushButton>
 #include <QSlider>
+#include <QSocketNotifier>
 #include <QSpinBox>
 #include <QVBoxLayout>
-#include <cstdio>
+#include <sys/socket.h>
+#include <unistd.h>
 
 class Controls : public QDialog {
     profile values;
     QComboBox *disks = nullptr;
     QSlider *sliders[NVME] = {};
     QCheckBox *checks[COMPONENTS] = {};
+
+    QLabel *status = new QLabel(this);
+    level_t submitted = -1;
+
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape) { event->accept(); return; }
+        QDialog::keyPressEvent(event);
+    }
+
+    void edited()
+    {
+        if (selection() != submitted) status->clear();
+    }
 
     void isolate(int which)
     {
@@ -32,7 +49,8 @@ class Controls : public QDialog {
     }
 
 public:
-    Controls(level_t level, const QList<QByteArray> &caps, const QList<QByteArray> &devices = {}) : values(unpack_profile(level))
+    Controls(level_t level, const QList<QByteArray> &caps, const QList<QByteArray> &devices = {},
+             int channel = -1) : values(unpack_profile(level))
     {
         setLocale(QLocale(QLocale::English));
         setWindowTitle("MaxEco");
@@ -101,7 +119,7 @@ public:
                 number->setAccessibleName(names[i]);
                 connect(number, &QSpinBox::valueChanged, slider, &QSlider::setValue);
                 connect(slider, &QSlider::valueChanged, number, &QSpinBox::setValue);
-                connect(slider, &QSlider::valueChanged, this, [this,i](int n){ values.v[i] = n; });
+                connect(slider, &QSlider::valueChanged, this, [this,i](int n){ values.v[i] = n; edited(); });
                 slider->setEnabled(available);
                 number->setEnabled(available);
                 grid->addWidget(slider, row + 1, 1);
@@ -114,6 +132,7 @@ public:
                 box->setEnabled(available);
                 connect(box, &QCheckBox::toggled, this, [this,i](bool on){
                     values.v[i] = i == NVME && on ? disks->currentData().toLongLong() : on;
+                    edited();
                 });
                 grid->addWidget(box, row + 1, 1, 1, 2);
             }
@@ -132,6 +151,7 @@ public:
                     only->setEnabled(index > 0);
                     if (!index) checks[NVME]->setChecked(false);
                     if (checks[NVME]->isChecked()) values.v[NVME] = disks->currentData().toLongLong();
+                    edited();
                 };
                 updateChoice(disks->currentIndex());
                 connect(disks, &QComboBox::currentIndexChanged, this, updateChoice);
@@ -153,13 +173,39 @@ public:
         connect(clear, &QPushButton::clicked, this, [this]{ isolate(-1); });
         buttons->addWidget(clear);
         buttons->addStretch();
-        auto *cancel = new QPushButton(QStringLiteral("Cancel"));
-        connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-        buttons->addWidget(cancel);
+        buttons->addWidget(status);
         auto *apply = new QPushButton(QStringLiteral("Apply"));
         apply->setDefault(true);
-        connect(apply, &QPushButton::clicked, this, &QDialog::accept);
         buttons->addWidget(apply);
+        connect(apply, &QPushButton::clicked, this, [this, apply, channel] {
+            char text[32];
+            submitted = selection();
+            format_profile(text, submitted);
+            QByteArray packet(submitted ? text : "c0.0.0.0.0");
+            if (send(channel, packet.constData(), packet.size(), MSG_NOSIGNAL) != packet.size()) {
+                status->setText(QStringLiteral("Restart MaxEco to apply changes."));
+                return;
+            }
+            status->setText(QStringLiteral("Applying…"));
+            apply->setEnabled(false);
+        });
+        if (channel >= 0) {
+            auto *in = new QSocketNotifier(channel, QSocketNotifier::Read, this);
+            connect(in, &QSocketNotifier::activated, this, [this, apply, channel, in] {
+                char reply;
+                if (recv(channel, &reply, 1, MSG_DONTWAIT) != 1) {
+                    in->setEnabled(false);
+                    apply->setEnabled(false);
+                    status->setText(QStringLiteral("Restart MaxEco to apply changes."));
+                    return;
+                }
+                apply->setEnabled(true);
+                if (reply == TRAY_PRESET) status->setText(QStringLiteral("Tray preset selected"));
+                else if (reply != APPLIED && reply != UNCHANGED) status->setText(QStringLiteral("Could not apply all settings"));
+                else if (submitted != selection()) status->clear();
+                else status->setText(reply == APPLIED ? QStringLiteral("Applied") : QStringLiteral("Already selected"));
+            });
+        }
         resize(qMax(570, sizeHint().width()), sizeHint().height());
     }
 
@@ -187,12 +233,9 @@ int main(int argc, char **argv)
         if (probe.waitForFinished(5000) && probe.exitCode() == 0)
             devices = probe.readAllStandardOutput().split('\n');
     }
-    Controls controls(level, caps, devices);
-    if (controls.exec() != QDialog::Accepted) return 1;
-    char text[32];
-    level_t selected = controls.selection();
-    format_profile(text, selected);
-    puts(selected ? text : "c0.0.0.0.0");
+    // The tray passes a full-duplex socket on stdout.
+    Controls controls(level, caps, devices, STDOUT_FILENO);
+    controls.exec();
     return 0;
 }
 #endif

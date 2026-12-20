@@ -5,7 +5,7 @@
 %global __requires_exclude ^libQt6
 
 Name:           maxeco
-Version:        1.5.2
+Version:        1.5.3
 Release:        1
 Summary:        Power saving presets and independent hardware controls
 License:        MIT
@@ -93,6 +93,9 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/share/icons/hicolor/scalable/apps/maxeco-tray-100.svg
 
 %changelog
+* Sun Dec 20 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.5.3-1
+- Apply profiles without closing the hardware controls window
+
 * Sun Dec 20 2026 Kxinha <110578985+Kxinha@users.noreply.github.com> - 1.5.2-1
 - Install and update from packages/ on main on both mirrors
 

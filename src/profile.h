@@ -1,6 +1,9 @@
 #ifndef MAXECO_PROFILE_H
 #define MAXECO_PROFILE_H
 
+/* One profile per packet, with a one-byte reply from the tray. */
+enum control_reply { APPLIED = 'A', UNCHANGED = 'U', APPLY_FAILED = 'F', TRAY_PRESET = 'T' };
+
 /* Keep presets 0..100. A custom profile fits in one signed 64-bit queue
  * entry. The storage field is zero or a specific 12-digit device identity.
  * Never accept the old experimental "1 = all drives" value. */

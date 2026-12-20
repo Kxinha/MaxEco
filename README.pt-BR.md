@@ -31,7 +31,7 @@ Quem vem da 1.3 ou mais antiga, o Eco vira 50 % e o MaxEco vira 100 %.
 
 ## Controles por componente na versão 1.5
 
-O MaxEco usa inglês independentemente do idioma do sistema. O painel só roda enquanto está aberto. **Only this** zera os outros ajustes e sugere 50% se o controle estava em zero. Você pode combinar os controles antes de aplicar. **Reset all** seguido de **Apply** equivale a **0% Off**. **Cancel** descarta as edições.
+O MaxEco usa inglês independentemente do idioma do sistema. O painel só roda enquanto está aberto. **Only this** zera os outros ajustes e sugere 50% se o controle estava em zero. Você pode combinar os controles antes de aplicar. **Reset all** seguido de **Apply** equivale a **0% Off**. **Apply** mantém o painel aberto. Clique no **X** para voltar à bandeja e descartar só as edições ainda não aplicadas.
 
 | Controle | Efeito |
 |---|---|
@@ -129,11 +129,11 @@ Ou baixe o pacote você mesmo em [canal de atualizações](https://github.com/Kx
 
 | Distro | Arquivo | Instalar | Remover |
 |---|---|---|---|
-| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.2-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
-| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.2-1_amd64.deb` | `sudo apt install ./maxeco_1.5.2-1_amd64.deb` | `sudo apt remove maxeco` |
-| Fedora, Nobara | `maxeco-1.5.2-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.2-1.x86_64.rpm` | `sudo dnf remove maxeco` |
-| openSUSE | `maxeco-1.5.2-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.2-1.x86_64.rpm` | `sudo zypper remove maxeco` |
-| Bazzite, Silverblue, Kinoite | `maxeco-1.5.2-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.2-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
+| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.3-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.3-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
+| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.3-1_amd64.deb` | `sudo apt install ./maxeco_1.5.3-1_amd64.deb` | `sudo apt remove maxeco` |
+| Fedora, Nobara | `maxeco-1.5.3-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.3-1.x86_64.rpm` | `sudo dnf remove maxeco` |
+| openSUSE | `maxeco-1.5.3-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.3-1.x86_64.rpm` | `sudo zypper remove maxeco` |
+| Bazzite, Silverblue, Kinoite | `maxeco-1.5.3-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.3-1.x86_64.rpm` e reiniciar | `rpm-ostree uninstall maxeco` |
 
 O `SHA256SUMS` do mesmo canal tem o checksum de cada arquivo. Remover o pacote volta pro 0 % antes.
 

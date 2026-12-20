@@ -520,6 +520,32 @@ check("off clears profile", settled(0) and saved(), "0\n")
 click(QUIT)
 proc.wait(5)
 
+# One editor can keep applying after success, a no-op, failure and a tray click.
+replies = os.path.join(TMP, "replies")
+with open(editor, "w") as f:
+    f.write(f"""#!/usr/bin/python3
+import os
+with open({replies!r}, 'wb', buffering=0) as log:
+    for profile in (b'c0.80.0.0.0', b'c0.80.0.0.0', b'c50.0.0.0.0', b'c0.0.0.0.0'):
+        os.write(1, profile)
+        log.write(os.read(1, 1))
+    log.write(os.read(1, 1))
+    os.write(1, b'c0.80.0.0.0')
+    log.write(os.read(1, 1))
+""")
+launch({"MAXECO_CONTROLS": editor}, ("--show",))
+spin(lambda: registered[-1] != name)
+name = item()
+check("Apply repeatedly without closing", spin(lambda: os.path.exists(replies) and open(replies).read() == "AUFA"), True)
+check("Reset all applies immediately", saved(), "0\n")
+click(L(30))
+check("tray preset keeps controls open", spin(lambda: open(replies).read() == "AUFATA"), True)
+check("X leaves last Apply active", settled(80) and saved(), "c0.80.0.0.0\n")
+click(QUIT)
+proc.wait(5)
+
+with open(editor, "w") as f:
+    f.write('#!/bin/sh\necho c0.80.0.0.0\n')
 launch({"MAXECO_CONTROLS": editor}, ("--show",))
 spin(lambda: registered[-1] != name)
 name = item()

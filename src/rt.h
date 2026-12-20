@@ -21,6 +21,7 @@ typedef long rt_ssize;
 #define RT_O_CLOEXEC 02000000
 #define RT_AF_UNIX 1
 #define RT_SOCK_STREAM 1
+#define RT_SOCK_SEQPACKET 5
 #define RT_SOCK_CLOEXEC 02000000
 #define RT_MSG_DONTWAIT 0x40
 #define RT_MSG_NOSIGNAL 0x4000
@@ -178,6 +179,7 @@ static long rt_now(void)
     RT_SC2(__NR_clock_gettime, 1, &t);
     return t.tv_sec;
 }
+static int rt_socketpair(int fd[2]) { return (int)RT_SC4(__NR_socketpair, RT_AF_UNIX, RT_SOCK_SEQPACKET | RT_SOCK_CLOEXEC, 0, fd); }
 static int rt_pipe(int fd[2]) { return (int)RT_SC2(__NR_pipe2, fd, RT_O_CLOEXEC); }
 static int rt_dup2(int a, int b) { return (int)RT_SC2(__NR_dup2, a, b); }
 static int rt_kill(int pid, int sig) { return (int)RT_SC2(__NR_kill, pid, sig); }
@@ -260,6 +262,7 @@ static int rt_signalfd(const unsigned long *set)
         if (*set & (1UL << (i - 1))) sigaddset(&s, i);
     return RT_ERR(signalfd(-1, &s, SFD_NONBLOCK | SFD_CLOEXEC));
 }
+static int rt_socketpair(int fd[2]) { return RT_ERR(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, fd)); }
 static int rt_pipe(int fd[2]) { return RT_ERR(pipe2(fd, O_CLOEXEC)); }
 static int rt_dup2(int a, int b) { return RT_ERR(dup2(a, b)); }
 static int rt_kill(int pid, int sig) { return RT_ERR(kill(pid, sig)); }

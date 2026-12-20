@@ -20,7 +20,7 @@
 #include "dbus.h"
 #include "profile.h"
 
-#define MAXECO_VERSION "1.5.2"
+#define MAXECO_VERSION "1.5.3"
 #define SNI_PATH "/StatusNotifierItem"
 #define MENU_PATH "/MenuBar"
 #define STATE_FILE_DEFAULT "/run/maxeco/state"
@@ -49,7 +49,7 @@ static level_t level, want, child_target;
 static int busy, want_quit, autostart_on, hz60, scroll_acc;
 static int child_pid;
 static const char *controls_path = "/usr/lib/maxeco/controls";
-static int controls_pid, controls_fd, controls_cancelled;
+static int controls_pid, controls_fd = -1, controls_pending;
 static int update_pid, restart_wanted, daily;
 static long next_check;
 static unsigned menu_rev = 1;
@@ -649,6 +649,13 @@ static int spawn_systemctl(const char *verb, const char *unit)
     return pid;
 }
 
+static void controls_reply(char result)
+{
+    if (controls_fd >= 0 && (controls_pending || result == TRAY_PRESET))
+        rt_send(controls_fd, &result, 1);
+    controls_pending = 0;
+}
+
 static void quit_now(void)
 {
     save_level(LV_NORMAL);
@@ -672,6 +679,7 @@ static void start_level(level_t target)
     int pid = spawn_systemctl(target == LV_NORMAL ? "stop" : "start", unit);
     if (pid < 0) {
         notify("MaxEco", "Could not run systemctl.");
+        controls_reply(APPLY_FAILED);
         want = level;
         refresh_ui();
         return;
@@ -725,6 +733,7 @@ static void child_done(int ok)
         start_level(want); /* the user moved on while this one ran */
         return;
     }
+    controls_reply(reached ? APPLIED : APPLY_FAILED);
     screens_for_level();
     refresh_ui();
 }
@@ -772,7 +781,7 @@ static void open_controls(void)
     if (busy) { show_pending = 1; return; }
     show_pending = 0;
     run_update(2);
-    if (rt_pipe(f) < 0) return;
+    if (rt_socketpair(f) < 0) return;
     int pid = rt_fork();
     if (!pid) {
         unsigned long none = 0;
@@ -780,7 +789,7 @@ static void open_controls(void)
         format_profile(current, level);
         char *args[] = {(char *)controls_path, current, 0};
         rt_sigmask(RT_SIG_SETMASK, &none);
-        rt_dup2(f[1], 1);
+        if (rt_dup2(f[1], 1) < 0) rt_exit(127);
         rt_execve(args[0], args, rt_envp);
         rt_exit(127);
     }
@@ -790,27 +799,43 @@ static void open_controls(void)
         notify("MaxEco", "Could not open hardware controls.");
         return;
     }
-    controls_cancelled = 0;
     controls_pid = pid;
     controls_fd = f[0];
     refresh_ui();
 }
 
-static void controls_done(int st)
+static void controls_read(void)
 {
     char text[32];
-    int n = (int)rt_read(controls_fd, text, sizeof text - 1);
-    rt_close(controls_fd);
-    controls_pid = 0;
-    refresh_ui();
-    if (controls_cancelled || want_quit || st == (1 << 8)) return; /* Cancel */
-    if (st || n <= 0 || n == (int)sizeof text - 1) {
-        notify("MaxEco", "Hardware controls require Qt 6 Widgets.");
+    if (controls_fd < 0) return;
+    int n = (int)rt_recv(controls_fd, text, sizeof text, RT_MSG_DONTWAIT);
+    if (n == -RT_EAGAIN || n == -RT_EINTR) return;
+    if (n <= 0) {
+        rt_close(controls_fd);
+        controls_fd = -1;
+        controls_pending = 0;
         return;
     }
+    if (want_quit) return;
+    controls_pending = 1;
+    if (n >= (int)sizeof text) { controls_reply(APPLY_FAILED); return; }
     text[n] = 0;
     level_t next = parse_profile(text);
-    if (next >= 0) go(next);
+    if (next < 0 || rt_strlen(text) != (rt_size)n) controls_reply(APPLY_FAILED);
+    else if (!busy && next == level) controls_reply(UNCHANGED);
+    else go(next);
+}
+
+static void controls_done(int st)
+{
+    /* Apply followed immediately by X may deliver SIGCHLD first. */
+    controls_read();
+    if (controls_fd >= 0) rt_close(controls_fd);
+    controls_fd = -1;
+    controls_pending = controls_pid = 0;
+    refresh_ui();
+    if (!want_quit && st && st != (1 << 8))
+        notify("MaxEco", "Hardware controls require Qt 6 Widgets.");
 }
 
 static void reap_children(void)
@@ -845,7 +870,7 @@ static void on_scroll(int delta)
 static void on_click(int id)
 {
     if (id >= ID_L0 && id <= ID_L100) {
-        if (controls_pid) controls_cancelled = 1, rt_kill(controls_pid, RT_SIGTERM);
+        controls_reply(TRAY_PRESET);
         go((id - ID_L0) * LV_STEP);
         return;
     }
@@ -869,7 +894,7 @@ static void on_click(int id)
         break;
     case ID_UPDATE: run_update(0); break;
     case ID_QUIT:
-        if (controls_pid) controls_cancelled = 1, rt_kill(controls_pid, RT_SIGTERM);
+        if (controls_pid) rt_kill(controls_pid, RT_SIGTERM);
         want_quit = 1;
         save_level(LV_NORMAL);
         if (busy) break;
@@ -1410,7 +1435,8 @@ int main(int argc, char **argv)
     next_check = rt_now() + 24 * 3600;
     for (;;) {
         if (show_pending && !busy && !want_quit) open_controls();
-        struct rt_pollfd f[2] = {{sess.fd, RT_POLLIN, 0}, {sfd, RT_POLLIN, 0}};
+        struct rt_pollfd f[3] = {{sess.fd, RT_POLLIN, 0}, {sfd, RT_POLLIN, 0},
+                                 {controls_fd, RT_POLLIN, 0}};
         struct rt_timespec idle = {0, 0};
         if (daily) {
             long left = next_check - rt_now();
@@ -1421,9 +1447,10 @@ int main(int argc, char **argv)
             }
             idle.tv_sec = left;
         }
-        int n = rt_poll(f, 2, daily ? &idle : 0);
+        int n = rt_poll(f, 3, daily ? &idle : 0);
         if (n == -RT_EINTR) continue;
         if (n < 0) return 1;
+        if (f[2].revents) controls_read();
         if (f[1].revents) {
             struct rt_sigfd_info si;
             while (rt_read(sfd, &si, sizeof si) == (rt_ssize)sizeof si) {
