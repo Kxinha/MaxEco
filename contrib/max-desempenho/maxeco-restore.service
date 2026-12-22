@@ -1,13 +1,9 @@
-# For machines where max-desempenho.service tunes the GPU at boot (overclock,
-# locked clocks, power limit, fans) and PC Panel sets the fans: when eco mode
-# turns off, run both again, the same way the machine is set up at boot.
-# Install to /etc/systemd/system/ together with the two drop-ins.
+# Install with both drop-ins and the --keep-fans patch in this directory.
+# Called synchronously from ExecStopPost, so do not order after maxeco.
 [Unit]
-Description=MaxEco: apply max-desempenho and the PC Panel fans again after eco mode
-After=maxeco.service
+Description=MaxEco GPU clock and power restore
+After=max-desempenho.service
 
 [Service]
 Type=oneshot
-ExecStart=-/usr/bin/systemctl start max-desempenho.service
-ExecStart=-/usr/bin/systemctl start pc-panel-fans.path
-ExecStart=-/usr/bin/systemctl start pc-panel-fans.service
+ExecStart=/usr/local/bin/max-desempenho --keep-fans

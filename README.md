@@ -129,11 +129,11 @@ Or download the package yourself from [the update channel](https://github.com/Kx
 
 | Distro | File | Install | Remove |
 |---|---|---|---|
-| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.3-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.3-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
-| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.3-1_amd64.deb` | `sudo apt install ./maxeco_1.5.3-1_amd64.deb` | `sudo apt remove maxeco` |
-| Fedora, Nobara | `maxeco-1.5.3-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.3-1.x86_64.rpm` | `sudo dnf remove maxeco` |
-| openSUSE | `maxeco-1.5.3-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.3-1.x86_64.rpm` | `sudo zypper remove maxeco` |
-| Bazzite, Silverblue, Kinoite | `maxeco-1.5.3-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.3-1.x86_64.rpm`, then reboot | `rpm-ostree uninstall maxeco` |
+| Arch, CachyOS, Manjaro, EndeavourOS | `maxeco-1.5.4-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./maxeco-1.5.4-1-x86_64.pkg.tar.zst` | `sudo pacman -R maxeco` |
+| Debian, Ubuntu, Mint, Pop!_OS | `maxeco_1.5.4-1_amd64.deb` | `sudo apt install ./maxeco_1.5.4-1_amd64.deb` | `sudo apt remove maxeco` |
+| Fedora, Nobara | `maxeco-1.5.4-1.x86_64.rpm` | `sudo dnf install ./maxeco-1.5.4-1.x86_64.rpm` | `sudo dnf remove maxeco` |
+| openSUSE | `maxeco-1.5.4-1.x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./maxeco-1.5.4-1.x86_64.rpm` | `sudo zypper remove maxeco` |
+| Bazzite, Silverblue, Kinoite | `maxeco-1.5.4-1.x86_64.rpm` | `rpm-ostree install ./maxeco-1.5.4-1.x86_64.rpm`, then reboot | `rpm-ostree uninstall maxeco` |
 
 `SHA256SUMS` in the same branch has the checksum of every file. Removing the package goes back to 0 % first.
 
@@ -169,7 +169,9 @@ maxeco-level@N.service (root, oneshot)
 
 `/usr/share/polkit-1/rules.d/50-maxeco.rules` lets the user sitting at the machine start `maxeco-level@1.service` to `maxeco-level@100.service` and the custom profiles above, and start and stop `maxeco.service`, and nothing else, without a password. The menu uses steps of 10 %, but any whole percent works by hand, for example `systemctl start maxeco-level@35.service`. The helper keeps the current level in `/run/maxeco/level`, and `maxeco-resume.service` applies it again after a suspend, because graphics drivers forget clock locks while the card is powered off.
 
-If another tool also tunes the GPU or the fans (an overclock service, a fan control panel), it must not fight MaxEco. `contrib/max-desempenho/` has the drop-ins used with max-desempenho and PC Panel: the fan panel is paused while a level is on, and both run again after going back to 0 %.
+MaxEco pauses `pc-panel-fand.service` only when it can apply a motherboard fan curve. Global presets include fans. For custom profiles the last field selects fan control. Turning it off, even while keeping CPU or GPU limits, restores the chip settings and starts PC Panel only if it was running before. Resume checks the controller again without replacing the original state. No changes are made to startup settings.
+
+The optional [max-desempenho integration](contrib/max-desempenho/) also restores GPU clocks without overriding the fan controller. If you installed the old drop-ins manually, replace both drop-ins and the restore unit together and apply the included patch to your matching local script. Packages leave these local overrides alone.
 
 ## Tests
 

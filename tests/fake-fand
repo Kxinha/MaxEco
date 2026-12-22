@@ -1,0 +1,25 @@
+#!/bin/sh
+# Simulate systemctl and the daemon's synchronous ExecStopPost.
+set -eu
+[ "$1 $2 $4" = "--no-ask-password --quiet pc-panel-fand.service" ] || exit 2
+dir=$MAXECO_RUNDIR
+pwm=$MAXECO_SYSROOT/sys/class/hwmon/hwmon3/pwm2_enable
+echo "$3 $(cat "$pwm")" >> "$dir/events"
+case $3 in
+    is-active)
+        case $(cat "$dir/unit") in
+            active) exit 0 ;;
+            inactive) exit 3 ;;
+            absent) exit 4 ;;
+            *) exit 1 ;;
+        esac ;;
+    stop)
+        [ ! -e "$dir/fail-stop" ] || exit 1
+        echo inactive > "$dir/unit"
+        echo 1 > "$pwm" ;;
+    start)
+        [ ! -e "$dir/fail-start" ] || exit 1
+        echo active > "$dir/unit"
+        echo 0 > "$pwm" ;;
+    *) exit 2 ;;
+esac

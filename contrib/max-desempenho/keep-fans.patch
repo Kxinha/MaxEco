@@ -1,0 +1,44 @@
+--- max-desempenho
++++ max-desempenho
+@@ -11,2 +11,3 @@
+ import subprocess
++import sys
+ import time
+@@ -49,7 +50,7 @@
+     log("chip de fans nct67xx não encontrado")
+
+
+-def gpu():
++def gpu(keep_fans):
+     """GPU NVIDIA: overclock, fans 100%, limite de energia máximo e clocks travados no máximo."""
+     nvml = ctypes.CDLL("libnvidia-ml.so.1")
+     if nvml.nvmlInit_v2() != 0:
+@@ -64,6 +65,8 @@
+         log(f"gpu{d} nucleo: {GPU_CORE_OFFSET_MHZ:+} MHz (ret {ret})")
+         ret = nvml.nvmlDeviceSetMemClkVfOffset(handle, GPU_MEM_OFFSET_MHZ)
+         log(f"gpu{d} memoria: {GPU_MEM_OFFSET_MHZ:+} MHz (ret {ret})")
++        if keep_fans:
++            continue
+         fans = ctypes.c_uint()
+         nvml.nvmlDeviceGetNumFans(handle, ctypes.byref(fans))
+         for i in range(fans.value):
+@@ -85,10 +88,12 @@
+         run("nvidia-smi", "-i", idx, "-lmc", f"{mem},{mem}")
+
+
+-mobo_fans()
+-gpu()
+-
+-# A escolha de fans feita no Painel do PC (http://127.0.0.1:47822) vale por
+-# cima dos 100% acima. Sem escolha gravada continua tudo em 100%.
+-if os.path.exists("/usr/local/bin/painel-pc-fans"):
+-    run("/usr/local/bin/painel-pc-fans")
++# Na saída do MaxEco, restaurar só a GPU. Na retomada, respeitar o
++# controlador que já está cuidando das ventoinhas.
++keep_fans = ("--keep-fans" in sys.argv[1:] or
++             subprocess.run(["/usr/bin/systemctl", "is-active", "--quiet",
++                             "pc-panel-fand.service"]).returncode == 0 or
++             os.path.exists("/run/maxeco/pc-panel-fand"))
++if not keep_fans:
++    mobo_fans()
++gpu(keep_fans)

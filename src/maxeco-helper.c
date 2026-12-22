@@ -51,6 +51,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "profile.h"
 
@@ -1036,6 +1037,72 @@ static int release_unused(struct profile keep)
     return failures == before ? 0 : -1;
 }
 
+/* PC Panel restores the chip in ExecStopPost. Wait for that before
+ * snapshotting, and finish restoring the chip before restarting the daemon.
+ * All transitions (including resume) run under the helper's existing lock. */
+static const char *systemctl = "/usr/bin/systemctl";
+static char panel_path[300];
+
+static int panel_command(const char *verb)
+{
+    if (!systemctl) return 4; /* unprivileged tests without a fake controller */
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (!pid) {
+        execl(systemctl, systemctl, "--no-ask-password", "--quiet", verb,
+              "pc-panel-fand.service", (char *)NULL);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int restore_panel(void)
+{
+    char prior[8];
+    if (read_value(panel_path, prior, sizeof prior))
+        return errno == ENOENT ? 0 : -1;
+    if (!strcmp(prior, "active")) {
+        int rc = panel_command("is-active");
+        /* Do nothing if already running or uninstalled during this session. */
+        if (rc != 0 && rc != 4 && (rc != 3 || panel_command("start"))) {
+            fprintf(stderr, "cannot restart pc-panel-fand.service\n");
+            return -1; /* keep the marker for off/prepare to retry */
+        }
+    }
+    return unlink(panel_path);
+}
+
+/* Remember the initial state just once, even if the daemon reappears on
+ * resume. The marker also covers interruptions before the first snapshot. */
+static int pause_panel(void)
+{
+    int rc = panel_command("is-active");
+    if (rc == 4) return 0; /* not installed */
+    if (rc != 0 && rc != 3) {
+        fprintf(stderr, "cannot check pc-panel-fand.service\n");
+        return -1;
+    }
+    int fd = open(panel_path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    int fresh = fd >= 0;
+    if (fresh) {
+        const char *prior = rc == 0 ? "active" : "off";
+        ssize_t n = write(fd, prior, strlen(prior));
+        if (close(fd) || n != (ssize_t)strlen(prior)) {
+            unlink(panel_path);
+            return -1;
+        }
+    } else if (errno != EEXIST) return -1;
+    if (rc == 0 && panel_command("stop")) {
+        fprintf(stderr, "cannot pause pc-panel-fand.service\n");
+        if (fresh) restore_panel();
+        return -1;
+    }
+    return fresh;
+}
+
 static int cmd_save(void)
 {
     if (state_exists()) return 0;
@@ -1074,14 +1141,22 @@ static int cmd_level(level_t level)
             }
         }
     }
-    if (release_unused(p)) return 1;
+    int paused = nfans ? pause_panel() : 0;
+    if (paused < 0) return 1;
+    if (release_unused(p)) {
+        if (paused) restore_panel();
+        return 1;
+    }
     if (disk.key && !saved_drive) {
         saved_drive = disk.key;
         restore_on = !strcmp(disk.mode, "on");
     }
     nv_pending = p.v[GPU] && nv.lib;
-    if (snapshot()) return 1;
-    if (write_level(level)) return 1;
+    if (snapshot() || write_level(level)) {
+        if (paused) restore_panel();
+        return 1;
+    }
+    if (!p.v[FANS] && restore_panel()) failures++;
     if (disk.key) {
         if (drive_mode(&disk, "auto")) failures++;
         close(disk.fd);
@@ -1103,6 +1178,7 @@ static int cmd_off(void)
     if (load_state() < 0) {
         if (state_exists()) return 1;
         unlink(level_path);
+        if (restore_panel()) return 1;
         printf("MaxEco is not on, nothing to restore\n");
         return 0;
     }
@@ -1113,7 +1189,7 @@ static int cmd_off(void)
     if (r) return 1;
     unlink(level_path);
     unlink(state_path);
-    return 0;
+    return restore_panel() != 0;
 }
 
 static int cmd_status(void)
@@ -1141,8 +1217,10 @@ int main(int argc, char **argv)
         const char *v;
         if ((v = getenv("MAXECO_SYSROOT"))) sysroot = v;
         if ((v = getenv("MAXECO_RUNDIR"))) rundir = v;
+        systemctl = getenv("MAXECO_SYSTEMCTL");
         no_nvml = getenv("MAXECO_NO_NVML") != NULL;
     }
+    snprintf(panel_path, sizeof panel_path, "%s/pc-panel-fand", rundir);
     snprintf(state_path, sizeof state_path, "%s/state", rundir);
     snprintf(tmp_path, sizeof tmp_path, "%s/state.tmp", rundir);
     snprintf(level_path, sizeof level_path, "%s/level", rundir);
@@ -1160,7 +1238,7 @@ int main(int argc, char **argv)
         if (fd < 0 || flock(fd, LOCK_EX) < 0) return 1;
     }
     /* A previous failed stop may have left a snapshot to restore. */
-    if (!strcmp(cmd, "prepare")) return state_exists() ? cmd_off() : 0;
+    if (!strcmp(cmd, "prepare")) return state_exists() ? cmd_off() : restore_panel() != 0;
     if (strcmp(cmd, "save") == 0) return cmd_save();
     if (strcmp(cmd, "level") == 0 && argc == 3 && parse_level(arg) > 0) return cmd_level(parse_level(arg));
     if (strcmp(cmd, "on") == 0) return cmd_level(LEVEL_MAX);

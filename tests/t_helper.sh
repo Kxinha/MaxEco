@@ -5,6 +5,7 @@ if [ "$(id -u)" = 0 ]; then echo "Run unprivileged so fake sysfs is used" >&2; e
 HELPER=${1:-build/maxeco-helper}
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
+unset MAXECO_SYSTEMCTL
 export MAXECO_SYSROOT=$T/root MAXECO_RUNDIR=$T/run MAXECO_NO_NVML=1
 C=$T/root/sys/devices/system/cpu/cpufreq
 fail=0
@@ -248,6 +249,58 @@ $HELPER level c0.0.0.0.1
 check "fans only" "$(cat $H/hwmon3/pwm2_enable) $(cat $A/power1_cap) $(cat $C/policy0/scaling_max_freq)" "5 177000000 3000000"
 $HELPER off
 check "fans restored" "$(cat $H/hwmon3/pwm2_enable)" 0
+echo "--- PC Panel"
+export MAXECO_SYSTEMCTL="$(dirname "$0")/fake-fand"
+unit=$T/run/unit
+events=$T/run/events
+mode=$H/hwmon3/pwm2_enable
+marker=$T/run/pc-panel-fand
+: > "$events"
+echo active > "$unit"
+$HELPER prepare && $HELPER level c80.80.0.0.0 && $HELPER resume && $HELPER off || exit 1
+$R2 level 50 && $R2 off || exit 1
+$HELPER level c0.0.0.0.1x >/dev/null 2>&1
+$HELPER level c0.0.0.123456789012.1 >/dev/null
+check "invalid profile, unsupported fans and fans off leave panel alone" "$(cat "$events")" ""
+$HELPER level c80.80.0.0.0 && $HELPER level c80.80.0.0.1 || exit 1
+check "panel stopped before curve" "$(cat "$unit" "$mode" "$marker" | paste -sd,)" "inactive,5,active"
+$HELPER level 50 && $HELPER resume || exit 1
+check "same owner across level changes and resume" "$(grep -c ^stop "$events")" 1
+echo active > "$unit"
+echo 0 > "$mode"
+$HELPER resume || exit 1
+check "resume reclaims fans if daemon returned" "$(cat "$unit") $(cat "$mode")" "inactive 5"
+$HELPER level c80.80.0.0.0 && $HELPER resume && $HELPER off || exit 1
+check "restore after chip, once, without going through Off" "$(grep -E '^(stop|start)' "$events" | paste -sd,)" "stop 0,stop 0,start 1"
+check "live release" "$(cat "$unit") $(cat "$mode") $(test ! -e "$marker" && echo clean)" "active 0 clean"
+for initial in inactive absent; do
+    echo "$initial" > "$unit"
+    : > "$events"
+    $HELPER level 50 && $HELPER resume && $HELPER off || exit 1
+    check "panel $initial" "$(cat "$unit") $(grep -Ec '^(stop|start)' "$events")" "$initial 0"
+done
+echo active > "$unit"
+$HELPER level 50 || exit 1
+echo absent > "$unit"
+$HELPER off || exit 1
+check "uninstalled during fan control" "$(cat "$unit") $(test ! -e "$marker" && echo clean)" "absent clean"
+echo active > "$unit"
+echo 0 > "$mode"
+touch "$T/run/fail-stop"
+$HELPER level 50
+check "failed stop prevents fan writes" "$? $(cat "$mode") $(lvl)" "1 0 none"
+rm "$T/run/fail-stop"
+$HELPER level 50 || exit 1
+touch "$T/run/fail-start"
+$HELPER off
+check "restart failure keeps recovery marker" "$? $(cat "$mode") $(cat "$marker")" "1 1 active"
+rm "$T/run/fail-start"
+$HELPER prepare || exit 1
+check "prepare retries failed restart" "$(cat "$unit") $(cat "$mode")" "active 0"
+$HELPER level 50 && $HELPER off || exit 1
+check "global preset to Off" "$(cat "$unit") $(cat "$mode")" "active 0"
+unset MAXECO_SYSTEMCTL
+
 
 echo "--- fake NVML"
 cc -shared -fPIC "$(dirname "$0")/fake-nvml.c" -o "$T/libnvidia-ml.so.1" || exit 1
